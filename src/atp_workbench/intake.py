@@ -14,7 +14,7 @@ def statement_text(text):
     return text
 
 
-def managed_request(text, deadline):
+def managed_request(text, deadline, *, workspace="reference"):
     # Keep mathematical assumptions and domains in the literal text until
     # formal intake can interpret them. The interface must never invent one.
     return {
@@ -23,6 +23,6 @@ def managed_request(text, deadline):
             "allowed_background": [], "targets": [text],
             "verification_policy": {"independent_lean_replay": True},
         },
-        "workspace": "reference", "max_cycles": 1, "max_research": 0,
+        "workspace": workspace, "max_cycles": 1, "max_research": 0,
         "timeout_seconds": TIME_LIMIT, "expires_at": deadline,
     }

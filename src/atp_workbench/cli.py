@@ -1,6 +1,7 @@
 """The atp terminal application."""
 import argparse
 import json
+import os
 import sqlite3
 import sys
 import time
@@ -14,7 +15,7 @@ from .runtime import ensure_service, stop_service, workspace
 from .service import serve
 from .sessions import Sessions
 
-HELP = ("Paste a theorem or type draft. Finish on a separate line with :preview or :cancel. Use status, evidence, list, open NUMBER, or exit.\n"
+HELP = ("Paste a theorem or type draft. Finish on a separate line with :preview or :cancel. Use status, wait, evidence, list, open NUMBER, or exit.\n"
         "Use show submitted statement or show run evidence to inspect a saved task.")
 
 
@@ -53,7 +54,7 @@ def draft(first_line=None, *, mode="reference"):
             try:
                 statement_text(statement)
                 profile = resolve_profile(mode)
-                print(profile_text(profile, managed_request(statement, None)))
+                print(profile_text(profile, managed_request(statement, None, workspace=profile["mode"])))
                 valid = True
             except ValueError as exc:
                 print(display_text(exc))
@@ -75,6 +76,21 @@ def draft(first_line=None, *, mode="reference"):
     return None
 
 
+def wait(store, row, timeout):
+    terminal = {"expired", "needs-attention", "unavailable"}
+    if row["report"] is None and row["phase"] not in terminal:
+        ensure_service(store.home)
+    end = time.monotonic() + timeout
+    while row["report"] is None and row["phase"] not in terminal:
+        if time.monotonic() >= end:
+            print(summary(row, store.home))
+            return 2
+        time.sleep(0.1)
+        row = store.get(row["number"])
+    print(summary(row, store.home))
+    return 0 if row["report"] is not None else 1
+
+
 def interact(store, home, mode="reference"):
     selected = store.get()
     number = selected["number"] if selected else None
@@ -82,6 +98,7 @@ def interact(store, home, mode="reference"):
     if selected:
         print(summary(selected, home))
     print(HELP)
+    leading_blanks = []
     while True:
         try:
             text = input("> ")
@@ -92,29 +109,33 @@ def interact(store, home, mode="reference"):
         if command in {"exit", "quit"}:
             break
         if not command:
+            leading_blanks.append(text)
             continue
+        first_line = "\n".join([*leading_blanks, text])
+        leading_blanks.clear()
         try:
             if command == "list" or command == "show my earlier theorems":
                 history(store)
-            elif command.startswith("open "):
+            elif command.startswith("open ") and command[5:].strip().isdecimal():
                 selected = store.get(int(command[5:].strip()))
                 number = selected["number"]
                 print(summary(selected, home))
-            elif command in {"status", "what happened?", "evidence", "show evidence", "show run evidence", "show submitted statement"}:
+            elif command in {"status", "what happened?", "wait", "evidence", "show evidence", "show run evidence", "show submitted statement"}:
                 selected = store.get(number)
                 if selected is None:
                     print("No saved theorems.")
+                elif command == "wait":
+                    wait(store, selected, TIME_LIMIT + 30)
+                elif "evidence" in command:
+                    print(readable_evidence(store, selected))
+                elif command == "show submitted statement":
+                    print(display_text(selected["statement"]))
                 else:
-                    if "evidence" in command:
-                        print(readable_evidence(store, selected))
-                    elif command == "show submitted statement":
-                        print(display_text(selected["statement"]))
-                    else:
-                        print(summary(selected, home))
+                    print(summary(selected, home))
             elif command == "help":
                 print(HELP)
             else:
-                statement = draft(None if command == "draft" else text, mode=mode)
+                statement = draft(None if command == "draft" else first_line, mode=mode)
                 if statement is not None:
                     number = submit(store, home, *statement)
         except ValueError as exc:
@@ -125,6 +146,8 @@ def interact(store, home, mode="reference"):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="atp", description="Persistent ATP terminal workbench")
     parser.add_argument("--home", help="workspace directory (default: ATP_WORKBENCH_HOME or per-user data)")
+    parser.add_argument("--mode", choices=("reference", "live"), default=os.environ.get("ATP_WORKBENCH_MODE", "reference"),
+                        help="engine for new submissions (default: ATP_WORKBENCH_MODE or reference)")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("submit", help="save a theorem and dispatch in the background").add_argument("statement")
     for name in ("status", "evidence", "wait"):
@@ -154,9 +177,9 @@ def main(argv=None):
         store = Sessions(home)
         try:
             if args.command is None:
-                interact(store, home)
+                interact(store, home, args.mode)
             elif args.command == "submit":
-                submit(store, home, args.statement)
+                submit(store, home, statement_text(args.statement), resolve_profile(args.mode))
             elif args.command == "link-evidence":
                 link_archive(store, args.number, args.directory)
                 print(readable_evidence(store, store.get(args.number)))
@@ -168,18 +191,8 @@ def main(argv=None):
                     print("No saved theorems.")
                     return 1
                 if args.command == "wait":
-                    if row["report"] is None and row["phase"] not in {"expired", "needs-attention", "unavailable"}:
-                        ensure_service(home)
-                    end = time.monotonic() + args.timeout
-                    while row["report"] is None and row["phase"] not in {"expired", "needs-attention", "unavailable"}:
-                        if time.monotonic() >= end:
-                            print(summary(row, home))
-                            return 2
-                        time.sleep(0.1)
-                        row = store.get(row["number"])
+                    return wait(store, row, args.timeout)
                 print(evidence(row) if args.command == "evidence" else summary(row, home))
-                if args.command == "wait" and row["report"] is None:
-                    return 1
         finally:
             store.close()
     except (ValueError, OSError, sqlite3.Error) as exc:

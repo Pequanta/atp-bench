@@ -84,3 +84,25 @@ def test_verified_parent_requires_current_bound_replay(runs):
         inspect_export(raw, final, spec, {**profile, "binding": {"environment_hash": "wrong"}})
     with pytest.raises(ValueError, match="theorem"):
         inspect_export(raw, final, {**spec, "theorem": "True"}, profile)
+
+
+def test_archive_reports_control_environment_mismatch_and_missing_artifact(tmp_path, runs):
+    archive = runs / "primitive-triple-mcts-20261130"
+    linked = tmp_path / "archive"
+    linked.mkdir()
+    for name in ("inline", "offline"):
+        (linked / name).symlink_to(archive / name, target_is_directory=True)
+    shutil.copytree(archive / "control", linked / "control")
+    receipt = linked / "control/fresh-replay.json"
+    data = json.loads(receipt.read_bytes())
+    data["mathlib"] = "different-revision"
+    receipt.write_text(json.dumps(data))
+    statement = json.loads((archive / "inline/theorem-spec-input.json").read_bytes())["theorem"]
+    with closing(Sessions(tmp_path)) as store:
+        row = store.submit(statement)
+        link_archive(store, row["number"], linked)
+        view = readable_evidence(store, row)
+        assert "environment mismatch" in view and "Compiled and replayed" not in view
+        assert "managed search returned unresolved" in view
+        receipt.unlink()
+        assert "No such file" in readable_evidence(store, row)

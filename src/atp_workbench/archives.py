@@ -43,7 +43,7 @@ def inspect_archive(directory, inventory, statement):
             or (not report.get("literal_target_incomplete") and statement != report["literal_target"])):
         raise ValueError("managed archive target differs from the submitted theorem")
     target = stages(raw)["target"]
-    attempt = parent_attempt(bundle, service, target)
+    attempt = parent_attempt(service, target)
     if not attempt:
         raise ValueError("archive lacks a parent search binding")
     declaration = service.view.node(target["declaration_ids"][0]).fields
@@ -77,9 +77,11 @@ def inspect_archive(directory, inventory, statement):
              f"{attempt['outcome']} ({attempt['obstruction']}).",
              f"Search actor: {attempt['author'] or 'unknown'} · source {source} · environment {env}",
              f"Provider binding: {attempt['binding']} · proof export {digest(raw)}"]
+    if attempt["outcome"] == "budget-exhausted":
+        lines.append("The managed search returned unresolved.")
     try:
         log = read(LOG)
-        if b"panic" in log and report.get("research_used") == 0 and not report.get("research"):
+        if b"non-unwinding panic. aborting." in log and report.get("research_used") == 0 and not report.get("research"):
             lines.append("Archive records a receiver crash before research dispatch.")
     except (OSError, ValueError) as exc:
         lines.append(f"Receiver diagnostic unavailable: {exc}")
@@ -98,7 +100,18 @@ def inspect_archive(directory, inventory, statement):
         # This archive format records one full, single-line declaration and Lean's
         # axiom audit by name. Check the complete declaration before crediting the control.
         signature = "theorem " + name + " : " + declaration["lean_type"] + " := "
-        if sum(line.startswith(signature) for line in code.decode().splitlines()) != 1:
+        # The original control format has no elaborated-type field in its receipts.
+        # Accept its simple auditable source form only. Complex Lean syntax needs
+        # a check record that binds the elaborated declaration type explicitly.
+        parent_source = service.artifacts.get(source).decode()
+        if not any(line.startswith(signature) for line in parent_source.splitlines()):
+            raise ValueError("aligned source differs from the recorded declaration type")
+        code_text = code.decode()
+        if any(token in code_text for token in ('/-', '"', '`')):
+            raise ValueError("control source needs an elaborated declaration binding")
+        commands = [line.split("--", 1)[0].strip() for line in code_text.splitlines()]
+        declarations = [line for line in commands if line.startswith("theorem " + name + " ")]
+        if len(declarations) != 1 or not declarations[0].startswith(signature):
             raise ValueError("control proposition differs from the aligned parent")
         version = environment["inputs"]["lean-toolchain"]["text"].strip().split(":v")[-1]
         mathlib = environment["serving_release"]["mathlib_expected_pin"]

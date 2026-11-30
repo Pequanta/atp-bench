@@ -58,7 +58,7 @@ class Sessions:
             self.db.execute("""
                 INSERT INTO conversations(request_id,statement,request,deadline,profile) VALUES (?,?,?,?,?)
                 ON CONFLICT(request_id) DO NOTHING
-            """, (request_id, text, json.dumps(managed_request(text, deadline)), deadline, json.dumps(profile)))
+            """, (request_id, text, json.dumps(managed_request(text, deadline, workspace=profile["mode"])), deadline, json.dumps(profile)))
             row = self.db.execute("SELECT * FROM conversations WHERE request_id=?", (request_id,)).fetchone()
             if row["statement"] != text:
                 raise ValueError("This submission identity already belongs to another theorem.")
@@ -78,7 +78,7 @@ class Sessions:
     def due(self):
         return self.db.execute("""
             SELECT * FROM conversations WHERE acknowledged=0
-              AND phase NOT IN ('expired','needs-attention') AND next_check<=?
+              AND phase NOT IN ('expired','needs-attention','unavailable') AND next_check<=?
             ORDER BY next_check,number LIMIT 1
         """, (time.time(),)).fetchone()
 

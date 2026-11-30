@@ -8,7 +8,7 @@ app = Path(__file__).resolve().parent
 paths = [str(app / "src")]
 engine = app.parent
 if (engine / "src/omegaclaw/workbench.py").is_file():
-    paths.extend(str(engine / path) for path in ("src", "packages/persistent-atp-client/src"))
+    paths.extend(str(engine / path) for path in ("src", ".", "packages/persistent-atp-client/src"))
 if os.environ.get("PYTHONPATH"):
     paths.append(os.environ["PYTHONPATH"])
 os.environ["PYTHONPATH"] = os.pathsep.join(paths)

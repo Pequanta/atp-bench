@@ -1,4 +1,5 @@
 """Read-only terminal views over saved requests and retained engine evidence."""
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
@@ -46,13 +47,14 @@ def profile_text(profile, request):
 
 
 def current_details(home, row, report):
-    from omegaclaw.workbench_evidence import inspect_export
+    from omegaclaw.workbench_evidence import check_task_origin, inspect_export
     pointer = (report.get("export") or {}).get("export_artifact")
     if pointer is None:
         return {}, "Receiver supplied no proof export."
     try:
         if not isinstance(pointer, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", pointer):
             raise ValueError("Invalid export reference")
+        check_task_origin(row["request_id"], report)
         profile = saved_profile(row)
         directory = home / ("engine/receiver/artifacts" if profile["mode"] == "reference" else "exports")
         raw = (directory / pointer[7:]).read_bytes()
@@ -73,7 +75,12 @@ def outcome(profile, details):
     if attempt.get("outcome") == "budget-exhausted":
         return (f"Unresolved. Search exhausted {budget.get('consumed_steps', 'unknown')} of "
                 f"{budget.get('admitted_max_steps', 'unknown')} steps. Obstruction: {attempt.get('obstruction') or 'unknown'}.")
-    if details.get("target", {}).get("stopped_stage") == "replay":
+    stage = details.get("target", {}).get("stopped_stage")
+    if stage == "admission":
+        return "Independent replay recorded. Parent gate admission is unconfirmed."
+    if stage == "replay" and details.get("replays"):
+        return "Witness recorded. Independent replay status: " + ", ".join(map(str, details["replays"])) + "."
+    if stage == "replay" or attempt.get("outcome") == "proved-pending-replay":
         return "Witness recorded. Awaiting accepted independent Lean replay."
     return "Unverified. No accepted parent replay established."
 
@@ -92,8 +99,11 @@ def summary(row, home, *, details=None):
     pending = "pending-review" in (report.get("reason"), (report.get("cycle") or {}).get("cycle_disposition"))
     review = ("The receiver reported pending review. This profile provides no review action."
               if pending else "No researcher decision available.")
+    math = outcome(profile, checked) if report else "Awaiting a receiver report."
+    if row["phase"] in {"unavailable", "expired"}:
+        math = "No proof work was admitted."
     lines = [f"Theorem #{row['number']}", profile_text(profile, json.loads(row["request"])),
-             "Execution: " + execution, "Mathematical outcome: " + outcome(profile, checked),
+             "Execution: " + execution, "Mathematical outcome: " + math,
              "Review: " + review, "Available inspection: Show submitted statement · Show run evidence"]
     if report.get("reason") and not pending:
         lines.append("Receiver reason: " + str(report["reason"]))
@@ -115,7 +125,9 @@ def readable_evidence(store, row):
     from .archives import linked_records
     report = json.loads(row["report"]) if row["report"] else {}
     details = current_details(store.home, row, report) if report else ({}, None)
+    submitted = datetime.fromtimestamp(row["deadline"] - json.loads(row["request"])["timeout_seconds"], timezone.utc)
     lines = [f"Current workbench run · task {report.get('task_id') or row['request_id']}",
+             "Submitted: " + submitted.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z"),
              summary(row, store.home, details=details), "Target: " + row["statement"],
              "Statement SHA-256: " + digest(row["statement"].encode()),
              "Proof: " + str(report.get("proof_id") or "unassigned"),
@@ -126,6 +138,15 @@ def readable_evidence(store, row):
                   "Parent source: " + str(attempt.get("source") or "unavailable"),
                   "Environment: " + str(attempt.get("environment") or "unavailable"),
                   "Replay receipt: " + str(proof.get("receipt_artifact") or "unavailable")])
+    if attempt:
+        budget = attempt["budget"]
+        lines.append(f"Parent search {attempt['run_id']} · {attempt['outcome']} · "
+                     f"{budget.get('consumed_steps', 'unknown')} of {budget.get('admitted_max_steps', 'unknown')} steps")
+        lines.append("Provider check record: " + str(attempt.get("binding") or "unavailable"))
+    if proof:
+        lines.extend([f"Verified parent declaration: {proof['lean_name']} · {proof['declaration_id']}",
+                      "Accepted alignments: " + ", ".join(proof["alignments"]),
+                      f"Replayed certificate: {proof['certificate_hash']} · {proof['replay_id']}"])
     for operation, entry in report.get("operation_execution", {}).items():
         ref = entry.get("operation_ref") or {}
         lines.append(f"Receiver {operation} · {ref.get('operation_id', 'unknown')} · {entry.get('lifecycle', 'unknown')}")

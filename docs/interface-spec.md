@@ -24,7 +24,7 @@ docker exec -it persistent-atp atp
 
 **Local access.** On a standalone installation, connect over a private OS socket or named pipe accessible to the user who owns the workspace. In Docker, the client connects inside the container. Publish zero host ports. Generate internal service credentials during initialization and retain them on restart. The default fresh-install path must accept ordinary mathematical text without asking the researcher to register with a model provider or paste an API key. This requires a qualified, key-free intake and review option for a personal installation. A deployment with an already-configured provider can reuse it.
 
-**First implementation.** The terminal client and persistent POSIX service support literal submission, inspection, history, detach and recovery using the engine's scripted reference profile. The engine exposes its managed task workflow through a local task host. A private FIFO wakes the service after a request is committed to SQLite. A reference Docker build recipe is included. The qualified native bundle, published production image, Lean-backed natural-language intake and interactive steering remain release work. See the [implementation and run instructions](../README.md).
+**Implemented terminal workflow.** The prompt collects a multiline draft, previews the complete statement and resolved profile, and dispatches on Submit. The local service persists the absolute deadline, request identity, profile and report. Status distinguishes execution, mathematical outcome and review. The evidence reader can open explicitly linked managed and Lean control records offline. A provisioned live runtime uses the managed production coordinator and an environment-bound formal provider. The two fresh live runs are release qualification gates. Interactive review requires a receiver-backed version-bound decision and resumption. [Run instructions](../README.md)
 
 ## Suggested repository layout
 
@@ -66,6 +66,9 @@ Illustrative session with a qualified prover and a successful independent replay
 $ atp
 Ready. Type a theorem or question.
 > Prove that every proposition implies itself.
+… :preview
+[Complete draft and selected profile]
+Submit, Edit or Cancel? Submit
 Saved. Checking that the formal statement matches your theorem.
 > exit
 Your work will continue in the background.
@@ -80,7 +83,7 @@ Lean independently checked this proof.
 
 | What someone types | Required behavior |
 |---|---|
-| “Prove …” followed by ordinary text, Unicode or LaTeX | Save the literal input and display the applicable time and search limits. Start automatically. If the proposition has materially different readings, ask one focused question, such as “Does n range over natural numbers or all integers?” Accept the answer in the same conversation. |
+| “Prove …” followed by ordinary text, Unicode or LaTeX | Collect the complete draft and display the applicable profile and limits. Submit saves the literal input and starts the deadline. If the proposition has materially different readings, ask one focused question, such as “Does n range over natural numbers or all integers?” Accept the answer in the same conversation. |
 | “What happened?” or “Why did that tactic fail?” | Explain the latest confirmed result and any open obligation in ordinary language. Anchor explanations to the recorded attempt. “Show evidence” reveals the declaration, alignment, diagnostics or replay receipt. |
 | “Try substituting zero for both variables.” | Record a suggestion for the selected theorem and obligation. Say when it will be applied, whether a previous attempt already tried it, or what blocks it. Ordinary discussion and inspection have read-only access to proof operations. |
 | “Pause after this step”, “Resume” or “Stop this proof” | Apply the control to the selected investigation and report when it takes effect. If multiple theorems could be intended, ask which one by title. |

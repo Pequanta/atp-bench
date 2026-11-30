@@ -7,7 +7,7 @@ import signal
 import sys
 import time
 
-from .omega_channel import open_host
+from .omega_channel import open_host, saved_profile
 from .protocol import open_wakeup
 from .runtime import claim_service, workspace
 from .sessions import Sessions
@@ -16,6 +16,7 @@ from .sessions import Sessions
 def process(store, host, row):
     number = row["number"]
     if row["receipt"] is not None:
+        host.retain_export(json.loads(row["report"]))
         host.acknowledge(row["request_id"], row["receipt"])
         store.acknowledged(number)
         return
@@ -25,7 +26,11 @@ def process(store, host, row):
         store.advance(number, "dispatching")
     result = host.step(row["request_id"], json.loads(row["request"]))
     if "receipt" in result:
-        store.record(number, result["report"], result["receipt"])
+        # A missing export must never hide the coordinator's immutable final report.
+        try:
+            host.retain_export(result["report"])
+        finally:
+            store.record(number, result["report"], result["receipt"])
     else:
         store.advance(number, result["phase"])
 
@@ -45,7 +50,7 @@ def serve(home, lock=None):
     signal.signal(signal.SIGINT, stop)
     wakeup = open_wakeup(home)
     store = Sessions(home)
-    host = None
+    hosts = {}
     try:
         while not stopping:
             row = store.due()
@@ -57,9 +62,19 @@ def serve(home, lock=None):
             if row["phase"] == "queued" and time.time() >= row["deadline"]:
                 store.expire(row["number"])
                 continue
+            profile = None
             try:
-                if host is None:
-                    host = open_host(home)
+                profile = saved_profile(row)
+                key = json.dumps(profile, sort_keys=True)
+                if key not in hosts:
+                    hosts[key] = open_host(home, profile)
+                host = hosts[key]
+                if row["phase"] == "queued" and profile["mode"] == "live":
+                    from omegaclaw.workbench_live import check_live
+                    check_live(host.service, profile)
+                    if time.time() >= row["deadline"]:
+                        store.expire(row["number"])
+                        continue
                 process(store, host, row)
             except Exception as exc:
                 logging.exception("Unable to advance theorem #%d", row["number"])
@@ -67,11 +82,13 @@ def serve(home, lock=None):
                 # both its identity and any locally committed final receipt.
                 current = store.get(row["number"])
                 phase = current["phase"]
-                if time.time() >= row["deadline"] + 30:
+                if phase == "queued" and profile and profile["mode"] == "live":
+                    phase = "unavailable"
+                elif time.time() >= row["deadline"] + 30:
                     phase = "needs-attention"
                 store.advance(row["number"], phase, delay=5, diagnostic=str(exc)[:500])
     finally:
-        if host is not None:
+        for host in hosts.values():
             host.close()
         store.close()
         os.close(wakeup)

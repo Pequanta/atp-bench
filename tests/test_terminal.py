@@ -143,9 +143,12 @@ def test_pasted_draft_is_literal_and_confirmation_is_the_only_admission(tmp_path
     from atp_workbench.cli import interact
     first = "Prove the following claim."
     last = "Derive and verify any supporting lemmas used."
-    lines = [first, "", "Let 0 < n < m, gcd(m,n) = 1, with exactly one even.",
-             "Set a = m² − n², b = 2mn, c = m² + n².", "status", "exit",
-             "Prove positivity, a² + b² = c², pairwise coprimality, and parity.", last, ""]
+    lines = [first, "",
+             "Let m and n be natural numbers with 0 < n < m, gcd(m,n) = 1, and exactly one of m,n even.",
+             "Define a = m² - n², b = 2*m*n, c = m² + n².",
+             "Then a, b, and c are strictly positive; a² + b² = c²; a and b are coprime;",
+             "a and c are coprime; b and c are coprime; a and c are odd, and b is even.",
+             "status", "exit", "Prove every conclusion under the original assumptions.", last, ""]
     with closing(Sessions(tmp_path)) as store:
         inputs = iter([*lines, ":preview", "submit", "exit"])
 
@@ -185,3 +188,66 @@ def test_draft_cancel_edit_eof_and_total_byte_limit(monkeypatch, capsys):
     assert enter(["α" * 4095, "β", ":preview", "edit", " revised", "::preview", ":preview",
                   "submit"])[0] == " revised\n:preview"
     assert "8192 UTF-8 bytes" in capsys.readouterr().out
+
+
+def test_multiline_script_argument_reaches_coordinator_once(tmp_path):
+    statement = "Prove the following claim.\n\nLet P be a proposition.\n\tP → P.\n"
+    cmd = [sys.executable, str(APP / "atp"), "--home", str(tmp_path)]
+    try:
+        receipt = subprocess.check_output([*cmd, "submit", statement], text=True, timeout=15)
+        assert "one cycle · zero research calls · four-minute deadline" in receipt
+        settled = subprocess.check_output([*cmd, "wait", "--timeout", "15"], text=True, timeout=20)
+        assert "Settled after one scripted reference cycle" in settled
+        machine = json.loads(subprocess.check_output([*cmd, "evidence"], text=True))
+        assert machine["literal_target"] == statement
+        state = json.loads((tmp_path / "engine/omega/workflow.json").read_bytes())
+        task, = state["tasks"].values()
+        assert task["request"]["spec"]["theorem"] == statement
+        with closing(Sessions(tmp_path)) as store:
+            assert store.get()["deadline"] == task["request"]["expires_at"]
+    finally:
+        subprocess.run([*cmd, "shutdown"], check=True, timeout=15, capture_output=True)
+
+
+def test_primitive_triple_preview_then_one_real_managed_task(tmp_path):
+    import select
+    statement = (
+        "Prove the following claim.\n\n"
+        "Let m and n be natural numbers with 0 < n < m, gcd(m,n) = 1, and exactly one of m,n even.\n"
+        "Define a = m² - n², b = 2*m*n, c = m² + n².\n\n"
+        "Then a, b, and c are strictly positive; a² + b² = c²; a and b are coprime; "
+        "a and c are coprime; b and c are coprime; a and c are odd, and b is even.\n"
+        "Prove every conclusion under the original assumptions.\nDerive and verify any supporting lemmas used."
+    )
+    cmd = [sys.executable, str(APP / "atp"), "--home", str(tmp_path)]
+    terminal = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        terminal.stdin.write((statement + "\n:preview\n").encode())
+        terminal.stdin.flush()
+        preview = b""
+        while b"Submit, Edit or Cancel? " not in preview:
+            assert select.select([terminal.stdout], [], [], 5)[0], "terminal never reached confirmation"
+            chunk = os.read(terminal.stdout.fileno(), 16384)
+            assert chunk
+            preview += chunk
+        assert statement.encode() in preview
+        with closing(Sessions(tmp_path)) as store:
+            assert not list(store.history())
+        assert not (tmp_path / "engine").exists()
+        confirmed = time.time()
+        terminal.communicate(b"Submit\nexit\n", timeout=10)
+        result = subprocess.run([*cmd, "wait"], capture_output=True, text=True, timeout=20, check=True)
+        assert "Settled after one scripted reference cycle" in result.stdout
+        with closing(Sessions(tmp_path)) as store:
+            assert len(list(store.history())) == 1
+            row = store.get(1)
+            assert json.loads(row["report"])["literal_target"] == row["statement"] == statement
+            assert row["deadline"] >= confirmed + json.loads(row["request"])["timeout_seconds"]
+        tasks = json.loads((tmp_path / "engine/omega/workflow.json").read_bytes())["tasks"]
+        task, = tasks.values()
+        assert task["request"]["spec"]["theorem"] == statement
+    finally:
+        if terminal.poll() is None:
+            terminal.kill()
+        terminal.wait(timeout=10)
+        subprocess.run([*cmd, "shutdown"], check=True, timeout=15, capture_output=True)
