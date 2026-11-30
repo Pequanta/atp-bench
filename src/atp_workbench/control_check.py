@@ -12,7 +12,13 @@ from .render import digest
 # The kernel checks a constant application directly. Elaboration of the control
 # cannot resolve names in the parent or insert a coercion between propositions.
 CHECKER = b"""import Lean
-open Lean
+open Lean Meta
+
+def controlAtTarget (control : Name) (target : Expr) : MetaM Expr := do
+  let proof <- mkConstWithFreshMVarLevels control
+  unless <- withTransparency .all <| isDefEq (<- inferType proof) target do
+    throwError "The control type does not match the original parent type"
+  instantiateMVars proof
 
 def main (args : List String) : IO Unit := do
   let [sysroot, arg] := args | throw <| IO.userError "expected a sysroot and control name"
@@ -23,17 +29,24 @@ def main (args : List String) : IO Unit := do
   unless env.getModuleIdxFor? target == env.getModuleIdx? `WorkbenchParent &&
       env.getModuleIdxFor? name == env.getModuleIdx? `WorkbenchControl do
     throw <| IO.userError "unexpected declaration origin"
-  let some (.thmInfo info) := env.find? name | throw <| IO.userError "control is not a theorem"
-  let levels := info.levelParams.map Level.param
+  let some (.thmInfo _) := env.find? name | throw <| IO.userError "control is not a theorem"
+  let some (.defnInfo parent) := env.find? target | throw <| IO.userError "missing original target"
+  -- Universes of the parent are rigid. Infer only the control instance.
+  let parentType := mkConst target (parent.levelParams.map Level.param)
+  let (proof, _, _) <- (controlAtTarget name parentType).toIO
+    { fileName := "Check.lean", fileMap := FileMap.ofString "" } { env := env }
   let decl := Declaration.thmDecl {
     name := `atpWorkbenchBoundControl
-    levelParams := info.levelParams
-    type := mkConst target
-    value := mkConst name levels }
+    levelParams := parent.levelParams
+    type := parentType
+    value := proof }
   match env.addDecl {} decl with
   | .error _ => throw <| IO.userError "Lean kernel rejected the control at the original parent type"
   | .ok _ => IO.println "Lean kernel accepted the control at the original parent type"
 """
+# The original kernel check could only succeed for monomorphic parents. Its
+# successful receipts remain valid in previously linked archive snapshots.
+MONOMORPHIC_CHECKER_HASH = "sha256:e6982211baccbcc526aef3739fd2362fd7ff6d226579bd67ee38007669693a28"
 SUCCESS = "Lean kernel accepted the control at the original parent type"
 
 
@@ -61,7 +74,9 @@ def check_inputs(parent, declaration, control, control_name, environment, lean, 
 
 
 def verify_record(record, expected):
-    if not isinstance(record, dict) or any(record.get(k) != v for k, v in expected.items()):
+    if (not isinstance(record, dict)
+            or record.get("checker_source") not in (expected["checker_source"], MONOMORPHIC_CHECKER_HASH)
+            or any(record.get(k) != v for k, v in expected.items() if k != "checker_source")):
         raise ValueError("kernel check differs from the parent, control, checker or environment")
     for module in ("WorkbenchParent", "WorkbenchControl"):
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", record.get("compiled_modules", {}).get(module, "")):

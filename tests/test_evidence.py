@@ -279,13 +279,18 @@ def test_archive_rejects_kernel_receipt_for_another_control(runs):
     assert "managed search returned unresolved" in view
 
 
-def test_kernel_checks_the_original_carrier_type():
-    from atp_workbench.control_check import check_inputs, run_kernel_check, verify_record
-
+@pytest.fixture
+def pinned_lean():
     installed = Path.home() / ".elan/toolchains/leanprover--lean4---v4.10.0-rc1/bin/lean"
     lean = Path(os.environ.get("ATP_TEST_LEAN", installed))
     if not lean.is_file():
-        pytest.skip("set ATP_TEST_LEAN to run the pinned Lean kernel counterexample")
+        pytest.skip("set ATP_TEST_LEAN to exercise the pinned Lean kernel")
+    return lean
+
+
+def test_kernel_checks_the_original_carrier_type(pinned_lean):
+    from atp_workbench.control_check import check_inputs, run_kernel_check, verify_record
+
     target = "∀ x : Carrier, x = x"
     declaration = {"lean_name": "parent", "lean_type": target}
     parent = ("namespace First\nabbrev Carrier := Nat\nend First\nopen First\n"
@@ -297,14 +302,14 @@ def test_kernel_checks_the_original_carrier_type():
 
     control = source("Nat")
     module, expected = check_inputs(parent, declaration, control, "carrierRefl", "env", "lean", "mathlib")
-    record = {**expected, **run_kernel_check(lean, [], module, control, "carrierRefl")}
+    record = {**expected, **run_kernel_check(pinned_lean, [], module, control, "carrierRefl")}
     verify_record(record, expected)
     different_control = source("Int")
     _, different = check_inputs(parent, declaration, different_control, "carrierRefl", "env", "lean", "mathlib")
     with pytest.raises(ValueError, match="kernel check differs"):
         verify_record(record, different)
-    with pytest.raises(ValueError, match="Lean kernel rejected the control at the original parent type"):
-        run_kernel_check(lean, [], module, different_control, "carrierRefl")
+    with pytest.raises(ValueError, match="original parent type"):
+        run_kernel_check(pinned_lean, [], module, different_control, "carrierRefl")
 
 
 def test_partial_report_head_checks_each_available_field(tmp_path):
@@ -321,3 +326,29 @@ def test_partial_report_head_checks_each_available_field(tmp_path):
     report["final"]["revision"] = 8
     with pytest.raises(ValueError, match="report revision differs"):
         check_report_head(report, bundle, address, files)
+
+
+@pytest.mark.parametrize(("parent_type", "control_header", "proof", "compatible"), [
+    ("∀ (α : Type u) (x : α), x = x",
+     "archiveRefl.{w} : ∀ (α : Type w) (x : α), x = x", "fun _ _ => rfl", True),
+    ("∀ (α : Type u) (β : Type v) (x : α) (y : β), x = x ∧ y = y",
+     "archiveRefl.{b,a} : ∀ (α : Type a) (β : Type b) (x : α) (y : β), x = x ∧ y = y",
+     "fun _ _ _ _ => ⟨rfl, rfl⟩", True),
+    ("∀ (α : Type u) (x : α), x = x",
+     "archiveRefl : ∀ (α : Type) (x : α), x = x", "fun _ _ => rfl", False),
+])
+def test_kernel_checks_the_full_universe_polymorphic_parent(pinned_lean, parent_type, control_header, proof, compatible):
+    from atp_workbench.control_check import check_inputs, run_kernel_check, verify_record
+
+    parent = f"universe u v\ntheorem parent : {parent_type} := by\n  exact persistent_atp_pending_proof\n".encode()
+    control = f"theorem {control_header} := {proof}\n".encode()
+    module, expected = check_inputs(parent, {"lean_name": "parent", "lean_type": parent_type},
+                                    control, "archiveRefl", "env", "lean", "mathlib")
+    if compatible:
+        record = {**expected, **run_kernel_check(pinned_lean, [], module, control, "archiveRefl")}
+        verify_record(record, expected)
+        with pytest.raises(ValueError, match="checker"):
+            verify_record({**record, "checker_source": "sha256:" + "1" * 64}, expected)
+    else:
+        with pytest.raises(ValueError, match="original parent type"):
+            run_kernel_check(pinned_lean, [], module, control, "archiveRefl")

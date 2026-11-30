@@ -53,6 +53,9 @@ def test_reopen_gate_admitted_mcts_parent_through_terminal(tmp_path, capsys, mon
 
 
 @pytest.mark.parametrize(("kind", "path", "value"), [
+    ("binding", ("request", "backend", "name"), "accepted-gnn"),
+    ("binding", ("snapshot", "resolved", "backend"), "unknown"),
+    ("binding", ("snapshot", "result", "run_id"), "another producer"),
     ("certificate", ("format",), "maths-ai-accepted-certificate-v1"),
     ("certificate", ("artifact", "statement", "expression"), "True"),
     ("certificate", ("artifact", "receipt", "environment"), "another environment"),
@@ -69,7 +72,8 @@ def test_mcts_verification_requires_consistent_certificate_and_replay(kind, path
     proof = bundle["proof_id"]
     cert, = service.view.list_nodes(proof, "Certificate")
     replay, = service.view.list_nodes(proof, "LeanReplay")
-    ref = cert.fields["artifact_hash"] if kind == "certificate" else replay.fields["receipt_artifact"]
+    ref = {"certificate": cert.fields["artifact_hash"], "replay": replay.fields["receipt_artifact"],
+           "binding": cert.fields["binding_artifact_hash"]}[kind]
     # Inject a semantic mismatch after hash verification to exercise the binding checks.
     original = refinement_evidence._artifact
     body = json.loads(original(service, ref))
@@ -80,7 +84,7 @@ def test_mcts_verification_requires_consistent_certificate_and_replay(kind, path
     monkeypatch.setattr(refinement_evidence, "_artifact",
                         lambda s, address: json.dumps(body).encode() if address == ref else original(s, address))
     with pytest.raises(ValueError):
-        refinement_evidence.verified_claim(service, proof, proof + "/c-1", replay_backend="mcts-actor-critic")
+        refinement_evidence.verified_claim(service, proof, proof + "/c-1")
 
 
 @pytest.mark.parametrize("missing", ["PROVED_BY", "PRODUCED_CERTIFICATE", "REPLAYED_BY", "REPLAY_ENVIRONMENT"])
@@ -92,4 +96,13 @@ def test_mcts_certificate_needs_its_committed_parent_and_independent_replay_edge
                         lambda view, node, role: [] if role == missing else edges(view, node, role))
     proof = bundle["proof_id"]
     with pytest.raises(ValueError):
-        refinement_evidence.verified_claim(service, proof, proof + "/c-1", replay_backend="mcts-actor-critic")
+        refinement_evidence.verified_claim(service, proof, proof + "/c-1")
+
+
+
+def test_backend_hint_cannot_override_the_producing_run():
+    raw = gzip.decompress((FIXTURE / "export.json.gz").read_bytes())
+    bundle, service = exported_service(raw)
+    proof = bundle["proof_id"]
+    with pytest.raises(ValueError, match="expected backend differs from the bound producing run"):
+        refinement_evidence.verified_claim(service, proof, proof + "/c-1", replay_backend="accepted-gnn")
