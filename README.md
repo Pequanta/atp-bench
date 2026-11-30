@@ -32,13 +32,18 @@ Use `list` and `open 1` to select a task. `status` shows execution, mathematical
 
 `atp evidence 1` prints the receiver's original final report as JSON. `atp wait 1` returns 0 when it receives a final report, including an unresolved result, 2 when its observation timeout expires, and 1 on a terminal failure without a report. Status, history and evidence inspection read saved state. Use `wait` or `serve` to resume a stopped worker with outstanding work.
 
-## Link the archived benchmark
+## Link a managed-run archive
+
+From the workbench project directory, supply the archive directory and its manifest. The example manifests pin the retained November 30 artifacts byte for byte.
 
 ```sh
-atp link-evidence 1 /path/to/primitive-triple-mcts-20261130
+atp link-evidence 1 /path/to/primitive-triple-mcts-20261130 --manifest examples/archives/primitive-triple-mcts-20261130.json
+atp link-evidence 2 /path/to/fe-managed-mcts-20261130 --manifest examples/archives/fe-managed-mcts-20261130.json
 ```
 
-This saves an explicit reference and file hashes in the selected conversation. The reader checks the complete submitted theorem against the managed export, checks the parent declaration and environment, and presents the external search and separate Lean check after the current run. Keep the archive available at the linked path. Changed, missing and mismatched evidence is reported when inspected.
+The manifest format is `atp-workbench-archive-v1`. Its `artifacts` object assigns each role a path relative to the archive root and a `sha256:<64 lowercase hex digits>` content address. Every archive supplies `proof_export` and `task_report`. It can include a `receiver_log`. A separate Lean control supplies `control_source`, `compilation`, and `replay`. Set `control_declaration` when the control uses a different Lean name for the aligned proposition. The reader checks the complete proposition and requires each receipt to identify the selected declaration, source, and environment. If the managed run lacks an environment check record, the view identifies the successful local checks and the missing comparison.
+
+You can put the manifest in the archive under `workbench-archive.json` and omit the flag. Directory-only links to the original primitive-triple layout and previously saved links remain readable. Linking with a manifest saves its role assignments and hashes in the conversation. Inspection reads that snapshot and reports missing or changed files. Explicitly linking the archive again with a manifest updates the saved assignments. All records open offline.
 
 ## Live execution
 

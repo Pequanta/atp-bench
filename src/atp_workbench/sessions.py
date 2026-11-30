@@ -39,10 +39,11 @@ class Sessions:
     def links(self, number):
         return self.db.execute("SELECT directory,inventory FROM evidence_links WHERE number=? ORDER BY rowid", (number,))
 
-    def link(self, number, directory, inventory):
+    def link(self, number, directory, inventory, *, replace=False):
         self.get(number)
         with self.db:
-            self.db.execute("INSERT INTO evidence_links VALUES (?,?,?) ON CONFLICT DO NOTHING",
+            on_conflict = "DO UPDATE SET inventory=excluded.inventory" if replace else "DO NOTHING"
+            self.db.execute(f"INSERT INTO evidence_links VALUES (?,?,?) ON CONFLICT(number,directory) {on_conflict}",
                             (number, str(directory), json.dumps(inventory)))
 
     def close(self):

@@ -106,3 +106,129 @@ def test_archive_reports_control_environment_mismatch_and_missing_artifact(tmp_p
         assert "managed search returned unresolved" in view
         receipt.unlink()
         assert "No such file" in readable_evidence(store, row)
+
+
+def test_alternatives_exhausted_with_budget_remaining():
+    checked = {"attempt": {"outcome": "stagnated", "obstruction": "alternatives-exhausted",
+                           "budget": {"consumed_steps": 33, "admitted_max_steps": 100}},
+               "target": {"stopped_stage": "native-search", "certificate_ids": []}}
+    assert outcome({"mode": "live"}, checked) == (
+        "Search exhausted its proposed alternatives after 33 of 100 steps. No proof witness was produced.")
+    checked["attempt"]["obstruction"] = "stagnation"
+    assert "Search stagnated after 33 of 100 steps" in outcome({"mode": "live"}, checked)
+    assert "alternatives" not in outcome({"mode": "live"}, checked)
+
+
+@pytest.mark.parametrize("output", ["'wb_identity' does not depend on any axioms",
+                                    "'wb_identity' depends on axioms: [propext, Quot.sound]"])
+def test_lean_axiom_audit_requires_the_complete_named_result(output):
+    from atp_workbench.archives import axiom_check_matches
+    assert axiom_check_matches(output + "\n", "wb_identity")
+    assert not axiom_check_matches(output, "identity")
+    assert not axiom_check_matches(output.replace("wb_identity", "wb_identity_other"), "wb_identity")
+    assert not axiom_check_matches("warning: " + output, "wb_identity")
+    assert not axiom_check_matches(output + " (unconfirmed)", "wb_identity")
+    assert not axiom_check_matches("'wb_identity' depends on axioms: [sorryAx]", "wb_identity")
+
+
+def test_control_signature_preserves_the_hypotheses_and_conclusion():
+    from atp_workbench.archives import declaration_matches
+
+    target = "∀ (P : Prop), P → P"
+    source = "theorem wb_identity :\n    ∀ P : Prop,\n      P → P := by\n  intro P h\n  exact h\n"
+    assert declaration_matches(source, "wb_identity", target)
+    assert not declaration_matches(source.replace("P → P", "True"), "wb_identity", target)
+    assert not declaration_matches(source.replace("wb_identity", "other_identity"), "wb_identity", target)
+
+
+MANIFESTS = Path(__file__).resolve().parents[1] / "examples/archives"
+
+
+@pytest.mark.parametrize(("archive_name", "control"), [
+    ("primitive-triple-mcts-20261130", "claim_pythagorean_triple_coprime_parity"),
+    ("fe-managed-mcts-20261130", "real_functional_equation_identity"),
+])
+def test_manifest_archives_through_terminal(tmp_path, runs, archive_name, control, capsys):
+    from atp_workbench.cli import main
+    directory = runs / archive_name
+    manifest = MANIFESTS / (archive_name + ".json")
+    roles = json.loads(manifest.read_bytes())["artifacts"]
+    final = json.loads((directory / roles["task_report"]["path"]).read_bytes())["final"]
+    with closing(Sessions(tmp_path)) as store:
+        store.submit(final["literal_target"])
+    assert main(["--home", str(tmp_path), "link-evidence", "1", str(directory), "--manifest", str(manifest)]) == 0
+    view = capsys.readouterr().out
+    assert f"External managed task {final['task_id']} · proof {final['proof_id']}" in view
+    assert "Exact alignment accepted." in view and "144 of 144" in view
+    assert "managed search returned unresolved" in view
+    assert "Compiled and replayed against" in view and "Control declaration: " + control + "\n" in view
+    for role in ("compilation", "replay"):
+        assert roles[role]["sha256"] in view and roles[role]["path"] in view
+    assert "diagnostic unavailable" not in view
+    assert not (tmp_path / "engine").exists()
+    with closing(Sessions(tmp_path)) as store:
+        row = store.get(1)
+        assert row["phase"] == "queued" and row["report"] is None
+        assert readable_evidence(store, row) in view
+
+
+def test_manifest_roles_pin_contents_across_reopen(tmp_path):
+    from atp_workbench.render import digest
+    directory = tmp_path / "input"
+    directory.mkdir()
+    manifest_path = directory / "workbench-archive.json"
+    roles = {"proof_export": {"path": "nonstandard.export", "sha256": digest(b"expected")},
+             "task_report": {"path": "final.json", "sha256": digest(b"report")}}
+    manifest = {"format": "atp-workbench-archive-v1", "artifacts": roles}
+    manifest_path.write_text(json.dumps(manifest))
+    (directory / "nonstandard.export").write_bytes(b"different")
+    with closing(Sessions(tmp_path)) as store:
+        row = store.submit("True")
+        link_archive(store, row["number"], directory)
+    roles["proof_export"]["sha256"] = digest(b"different")
+    manifest_path.write_text(json.dumps(manifest))
+    with closing(Sessions(tmp_path)) as store:
+        assert "Content hash mismatch for proof_export" in readable_evidence(store, store.get(1))
+        roles["proof_export"]["path"] = "../file"
+        manifest_path.write_text(json.dumps(manifest))
+        with pytest.raises(ValueError, match="inside the archive"):
+            link_archive(store, 1, directory)
+
+
+def test_axiom_free_control_is_bound_in_both_receipts(tmp_path, runs):
+    from atp_workbench.render import digest
+
+    archive = tmp_path / "external"
+    archive.mkdir()
+    manifest = {"format": "atp-workbench-archive-v1", "control_declaration": "wb_identity", "artifacts": {}}
+
+    def artifact(role, filename, raw):
+        (archive / filename).write_bytes(raw)
+        manifest["artifacts"][role] = {"path": filename, "sha256": digest(raw)}
+
+    retained = runs / "dockerization-live-verified"
+    artifact("task_report", "report.json", (retained / "report.json").read_bytes())
+    artifact("proof_export", "export.json", (retained / "proof-export.json").read_bytes())
+    statement = json.loads((archive / "report.json").read_bytes())["final"]["literal_target"]
+    source = "theorem wb_identity : ∀ (P : Prop), P → P := fun _ h => h\n#print axioms wb_identity\n".encode()
+    artifact("control_source", "Identity.lean", source)
+    receipt = {"lean": "Lean (version 4.10.0-rc1, x86_64-unknown-linux-gnu, commit 3b58e0649156, Release)",
+               "mathlib": "29dcec074de168ac2bf835a77ef68bbe069194c5", "source_sha256": digest(source)[7:],
+               "exit_code": 0, "output": "'wb_identity' does not depend on any axioms\n"}
+    for role in ("compilation", "replay"):
+        artifact(role, role + ".json", json.dumps(receipt).encode())
+    manifest_path = archive / "workbench-archive.json"
+    with closing(Sessions(tmp_path)) as store:
+        row = store.submit(statement)
+        manifest_path.write_text(json.dumps(manifest))
+        link_archive(store, row["number"], archive)
+        view = readable_evidence(store, row)
+        assert "compilation and replay records report success for wb_identity" in view
+        assert "lacks an environment check record" in view
+        receipt["output"] = "'other' does not depend on any axioms\n"
+        artifact("replay", "replay.json", json.dumps(receipt).encode())
+        manifest_path.write_text(json.dumps(manifest))
+        link_archive(store, row["number"], archive, manifest_path)
+        view = readable_evidence(store, row)
+        assert "replay.json lacks a successful check for this source and declaration" in view
+        assert "records report success" not in view

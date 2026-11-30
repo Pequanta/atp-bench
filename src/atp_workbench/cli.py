@@ -159,6 +159,7 @@ def main(argv=None):
     link = sub.add_parser("link-evidence", help="attach a retained managed-run archive for read-only inspection")
     link.add_argument("number", type=int)
     link.add_argument("directory")
+    link.add_argument("--manifest", help="JSON manifest with artifact roles and SHA-256 hashes")
     sub.add_parser("list")
     sub.add_parser("shutdown", help="stop the local service after its current step and retain all work")
     sub.add_parser("serve", help="run the workspace service in the foreground")
@@ -181,7 +182,7 @@ def main(argv=None):
             elif args.command == "submit":
                 submit(store, home, statement_text(args.statement), resolve_profile(args.mode))
             elif args.command == "link-evidence":
-                link_archive(store, args.number, args.directory)
+                link_archive(store, args.number, args.directory, args.manifest)
                 print(readable_evidence(store, store.get(args.number)))
             elif args.command == "list":
                 history(store)

@@ -1,25 +1,58 @@
 """Inspect explicitly selected managed-run archives and separately supplied Lean checks."""
 import json
 from pathlib import Path
+import re
+
+from .archive_manifest import ArchiveFiles, CONTROL_ROLES, DEFAULT_NAME, LEGACY_PATHS, load_manifest
 
 from .render import digest
 
-EXPORT = "offline/proof-export.json"
-REPORT = "inline/report.json"
-LOG = "inline/receiver-diagnostic.log"
-SOURCE = "control/PrimitiveTriple.lean"
-CHECKS = ("control/compilation.json", "control/fresh-replay.json")
-
-
-def link_archive(store, number, path):
+def link_archive(store, number, path, manifest=None):
     directory = Path(path).expanduser().resolve()
     if not directory.is_dir():
         raise ValueError("Choose an existing managed-run archive directory.")
-    inventory = {}
-    for name in (EXPORT, REPORT, LOG, SOURCE, *CHECKS):
-        file = directory / name
-        inventory[name] = digest(file.read_bytes()) if file.is_file() else None
-    store.link(number, directory, inventory)
+    selected = Path(manifest).expanduser() if manifest is not None else directory / DEFAULT_NAME
+    use_manifest = manifest is not None or selected.exists()
+    if use_manifest:
+        inventory = load_manifest(selected)
+    else:
+        inventory = {}
+        for name in LEGACY_PATHS.values():
+            file = directory / name
+            inventory[name] = digest(file.read_bytes()) if file.is_file() else None
+    store.link(number, directory, inventory, replace=use_manifest)
+
+
+def axiom_check_matches(output, name):
+    if not isinstance(output, str) or "sorryAx" in output:
+        return False
+    pattern = rf"'{re.escape(name)}' (?:does not depend on any axioms|depends on axioms: \[[^\[\]\r\n]+\])"
+    return any(re.fullmatch(pattern, line.strip()) for line in output.splitlines())
+
+
+def declaration_matches(code, name, lean_type):
+    # These archives retain source and named axiom checks. Compare the complete
+    # signature, permitting line wrapping and explicit parentheses on typed binders.
+    if any(token in code for token in ('/-', '"', '`')):
+        return False
+    code = "\n".join(line.split("--", 1)[0] for line in code.splitlines())
+    header = rf"^theorem[ \t]+{re.escape(name)}[ \t]*:[ \t]*(.*(?:\n[ \t]+.*)*)"
+    matches = re.findall(header, code, flags=re.MULTILINE)
+    if len(matches) != 1:
+        return False
+    if matches[0].startswith(lean_type + " :="):
+        return True
+    if re.search(r"\b(?:by|do|match|let|where|have|calc)\b", lean_type):
+        return False  # These expressions can depend on Lean layout.
+
+    def signature(text):
+        text = " ".join(text.split())
+        # Only remove grouping for an entire simple binder immediately followed
+        # by a comma. Preserve parentheses in the type and the proposition body.
+        binder = r"([∀∃]) \(([\w' ]+ : [\w.']+(?: → [\w.']+)*)\),"
+        return re.sub(binder, r"\1 \2,", text)
+
+    return signature(matches[0]).startswith(signature(lean_type) + " :=")
 
 
 def inspect_archive(directory, inventory, statement):
@@ -28,14 +61,9 @@ def inspect_archive(directory, inventory, statement):
     from omegaclaw.deployed_refinement import exported_service
     from omegaclaw.workbench_evidence import parent_attempt
 
-    def read(name):
-        raw = (directory / name).read_bytes()
-        if digest(raw) != inventory.get(name):
-            raise ValueError(f"linked artifact changed or was missing at link time: {name}")
-        return raw
-
-    raw = read(EXPORT)
-    report = json.loads(read(REPORT))["final"]
+    files = ArchiveFiles(directory, inventory)
+    raw = files.read("proof_export")
+    report = json.loads(files.read("task_report"))["final"]
     bundle, service = exported_service(raw)
     proof = bundle["proof_id"]
     claim = service.view.node(proof + "/c-1").fields
@@ -77,55 +105,57 @@ def inspect_archive(directory, inventory, statement):
              f"{attempt['outcome']} ({attempt['obstruction']}).",
              f"Search actor: {attempt['author'] or 'unknown'} · source {source} · environment {env}",
              f"Provider binding: {attempt['binding']} · proof export {digest(raw)}"]
-    if attempt["outcome"] == "budget-exhausted":
+    if attempt["outcome"] in {"budget-exhausted", "stagnated"}:
         lines.append("The managed search returned unresolved.")
-    try:
-        log = read(LOG)
-        if b"non-unwinding panic. aborting." in log and report.get("research_used") == 0 and not report.get("research"):
-            lines.append("Archive records a receiver crash before research dispatch.")
-    except (OSError, ValueError) as exc:
-        lines.append(f"Receiver diagnostic unavailable: {exc}")
-    if inventory.get(SOURCE) is None and not any(inventory.get(k) for k in CHECKS):
+    if "receiver_log" in files.roles:
+        try:
+            log = files.read("receiver_log")
+            if b"non-unwinding panic. aborting." in log and report.get("research_used") == 0 and not report.get("research"):
+                lines.append("Archive records a receiver crash before research dispatch.")
+        except (OSError, ValueError) as exc:
+            lines.append(f"Receiver diagnostic unavailable: {exc}")
+    if not any(files.roles.get(role, {}).get("sha256") for role in CONTROL_ROLES):
         return lines + ["Separate Lean control: no check supplied."]
     lines.append("Separate Lean control · separately supplied proof · author unknown")
     try:
         if not aligned:
             raise ValueError("target lacks accepted exact alignment")
-        environment_ref = service.view.node(target["run_id"]).fields["environment_evidence_artifact"]
-        environment = json.loads(service.artifacts.get(environment_ref))
-        if environment["environment_hash"] != env:
-            raise ValueError("provider environment mismatch")
-        code = read(SOURCE)
-        name = declaration["lean_name"]
-        # This archive format records one full, single-line declaration and Lean's
-        # axiom audit by name. Check the complete declaration before crediting the control.
-        signature = "theorem " + name + " : " + declaration["lean_type"] + " := "
-        # The original control format has no elaborated-type field in its receipts.
-        # Accept its simple auditable source form only. Complex Lean syntax needs
-        # a check record that binds the elaborated declaration type explicitly.
-        parent_source = service.artifacts.get(source).decode()
-        if not any(line.startswith(signature) for line in parent_source.splitlines()):
+        code = files.read("control_source")
+        parent_name = declaration["lean_name"]
+        name = inventory.get("control_declaration", parent_name)
+        if not declaration_matches(service.artifacts.get(source).decode(), parent_name, declaration["lean_type"]):
             raise ValueError("aligned source differs from the recorded declaration type")
-        code_text = code.decode()
-        if any(token in code_text for token in ('/-', '"', '`')):
-            raise ValueError("control source needs an elaborated declaration binding")
-        commands = [line.split("--", 1)[0].strip() for line in code_text.splitlines()]
-        declarations = [line for line in commands if line.startswith("theorem " + name + " ")]
-        if len(declarations) != 1 or not declarations[0].startswith(signature):
+        if not declaration_matches(code.decode(), name, declaration["lean_type"]):
             raise ValueError("control proposition differs from the aligned parent")
-        version = environment["inputs"]["lean-toolchain"]["text"].strip().split(":v")[-1]
-        mathlib = environment["serving_release"]["mathlib_expected_pin"]
-        for name_check in CHECKS:
-            record = json.loads(read(name_check))
+        source_hash = digest(code)
+        records = {}
+        for role in ("compilation", "replay"):
+            name_check = files.roles[role]["path"]
+            record = json.loads(files.read(role))
             if (type(record["exit_code"]) is not int or record["exit_code"] != 0
-                    or record["source_sha256"] != digest(code)[7:] or
-                    f"'{name}' depends on axioms:" not in record["output"] or "sorryAx" in record["output"]):
+                    or record["source_sha256"] != source_hash[7:] or
+                    not axiom_check_matches(record["output"], name)):
                 raise ValueError(f"{name_check} lacks a successful check for this source and declaration")
-            if record["mathlib"] != mathlib or f"version {version}," not in record["lean"]:
-                raise ValueError(f"{name_check} environment mismatch")
-        lines.extend([f"Compiled and replayed against {declaration['lean_name']}.",
-                      f"Control source: {digest(code)} · Lean {version} · Mathlib {mathlib}",
-                      *(f"{name_check}: {inventory[name_check]}" for name_check in CHECKS)])
+            if not all(isinstance(record.get(key), str) and record[key].strip() for key in ("lean", "mathlib")):
+                raise ValueError(f"{name_check} lacks its Lean environment")
+            records[role] = (record["lean"], record["mathlib"])
+        if records["compilation"] != records["replay"]:
+            raise ValueError("compilation and replay environment mismatch")
+        lean, mathlib = records["replay"]
+        environment_ref = service.view.node(target["run_id"]).fields.get("environment_evidence_artifact")
+        if environment_ref:
+            environment = json.loads(service.artifacts.get(environment_ref))
+            version = environment["inputs"]["lean-toolchain"]["text"].strip().split(":v")[-1]
+            if (environment["environment_hash"] != env or f"version {version}," not in lean
+                    or environment["serving_release"]["mathlib_expected_pin"] != mathlib):
+                raise ValueError("provider and control environment mismatch")
+            lines.append(f"Compiled and replayed against {parent_name}.")
+        else:
+            lines.append(f"The compilation and replay records report success for {name}. "
+                         "The managed run lacks an environment check record for comparison.")
+        lines.extend([f"Control declaration: {name}", f"Control source: {source_hash} · {lean} · Mathlib {mathlib}",
+                      *(f"{role.capitalize()} record: {files.roles[role]['path']} · {files.roles[role]['sha256']}"
+                        for role in ("compilation", "replay"))])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         lines.append(f"Control check unconfirmed: {exc}")
     return lines

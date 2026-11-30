@@ -1,0 +1,26 @@
+{
+  "format": "atp-workbench-archive-v1",
+  "artifacts": {
+    "proof_export": {
+      "path": "qualified/proof-export.json",
+      "sha256": "sha256:2efeac1526372317f276bb2b256dfe3313151129c398af9aea9fe1332d804d0f"
+    },
+    "task_report": {
+      "path": "qualified/report.json",
+      "sha256": "sha256:b3189f2184c6f1f7f61a292a41fda1cb54cadd7d1820b034048b43778de6c987"
+    },
+    "control_source": {
+      "path": "control/RealFunctionalEquation.lean",
+      "sha256": "sha256:dec358d67cfae4112cb091505010e839ee652fc88b7f26796569977a3a99f41d"
+    },
+    "compilation": {
+      "path": "control/compilation.json",
+      "sha256": "sha256:782d388caf856fd67e61b5f9dc19bd32dd05b8375a06b6fb52a4add665c45423"
+    },
+    "replay": {
+      "path": "control/fresh-replay.json",
+      "sha256": "sha256:782d388caf856fd67e61b5f9dc19bd32dd05b8375a06b6fb52a4add665c45423"
+    }
+  },
+  "control_declaration": "real_functional_equation_identity"
+}

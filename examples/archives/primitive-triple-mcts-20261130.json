@@ -1,0 +1,29 @@
+{
+  "format": "atp-workbench-archive-v1",
+  "artifacts": {
+    "proof_export": {
+      "path": "offline/proof-export.json",
+      "sha256": "sha256:33fd077a5774f98a0610627d860375e3b8858de50b0498ffb0829580c147e42a"
+    },
+    "task_report": {
+      "path": "inline/report.json",
+      "sha256": "sha256:624f6dcbdcb568eb44737f3027d8688485a270bd67a307a32199fbce0209b2a3"
+    },
+    "receiver_log": {
+      "path": "inline/receiver-diagnostic.log",
+      "sha256": "sha256:949c6c23a9ca105540a264e79b8d944df91e3837fc31ea47c02d1e948b0e424c"
+    },
+    "control_source": {
+      "path": "control/PrimitiveTriple.lean",
+      "sha256": "sha256:f8d7921df16f13db5b0352046b1bf76a144eedac981676b1c64d5f4d8361481f"
+    },
+    "compilation": {
+      "path": "control/compilation.json",
+      "sha256": "sha256:c0d8b11f4715b4a9e60243691ccc20d36d0ba4bd6a23a431fcb1d80579073e7e"
+    },
+    "replay": {
+      "path": "control/fresh-replay.json",
+      "sha256": "sha256:c0d8b11f4715b4a9e60243691ccc20d36d0ba4bd6a23a431fcb1d80579073e7e"
+    }
+  }
+}

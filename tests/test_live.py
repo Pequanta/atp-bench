@@ -82,6 +82,32 @@ def test_live_profile_uses_provider_evidence_and_ceiling(tmp_path, monkeypatch):
         check_live(restored, original)
 
 
+def assert_parent_admitted(checked, terminal_output):
+    target = checked["target"]
+    attempt = checked["attempt"]
+    budget = attempt.get("budget", {})
+    diagnostic = (
+        f"Parent admission stopped at {target['stopped_stage']}. "
+        f"Search disposition: {attempt.get('outcome', 'unobserved')} "
+        f"({attempt.get('obstruction') or 'unknown termination'}). "
+        f"Consumed {budget.get('consumed_steps', 'unknown')} of {budget.get('admitted_max_steps', 'unknown')} steps. "
+        f"Parent certificates: {len(target['certificate_ids'])}. Independent replay records: {len(target['replay_ids'])}."
+    )
+    verified = checked.get("verified", {})
+    assert verified.get("certificate_id") in target["certificate_ids"] and (
+        verified.get("replay_id") in target["replay_ids"] and verified.get("receipt_artifact")
+    ), diagnostic
+    assert "Lean-verified" in terminal_output, terminal_output
+
+
+def test_positive_gate_explains_stagnation():
+    checked = {"attempt": {"outcome": "stagnated", "obstruction": "alternatives-exhausted",
+                           "budget": {"consumed_steps": 33, "admitted_max_steps": 100}},
+               "target": {"stopped_stage": "native-search", "certificate_ids": [], "replay_ids": []}}
+    with pytest.raises(AssertionError, match=r"stagnated \(alternatives-exhausted\).*33 of 100.*certificates: 0.*replay records: 0"):
+        assert_parent_admitted(checked, "")
+
+
 @pytest.mark.skipif(os.environ.get("ATP_QUALIFY_LIVE") != "1", reason="requires provisioned live MCTS and intake")
 @pytest.mark.parametrize(("statement", "expected"), [("For every proposition P, P implies P.", "verified"),
                                                      ("The proposition False holds.", "budget-exhausted")])
@@ -102,16 +128,17 @@ def test_live_mcts_qualification(tmp_path, statement, expected):
             row = store.get(1)
             final = json.loads(row["report"])
             checked, issue = current_details(tmp_path, row, final)
-            assert not issue and final["execution_settled"] is True
+            assert not issue, issue
+            assert final["execution_settled"] is True, waited.stdout
             pin = saved_profile(row)["binding"]
             attempt = checked["attempt"]
-            assert attempt["environment"] == pin["environment_hash"]
             if expected == "verified":
-                assert checked["verified"]["receipt_artifact"] and "Lean-verified" in waited.stdout
+                assert_parent_admitted(checked, waited.stdout)
             else:
                 assert attempt["outcome"] == expected and attempt["obstruction"]
                 assert attempt["budget"]["consumed_steps"] == attempt["budget"]["admitted_max_steps"] == 4
                 assert not checked.get("verified") and "4 of 4" in waited.stdout
+            assert attempt.get("environment") == pin["environment_hash"], waited.stdout
     finally:
         subprocess.run([*cmd, "shutdown"], env=env, check=True, timeout=15, capture_output=True)
 

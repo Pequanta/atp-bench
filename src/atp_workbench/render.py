@@ -82,6 +82,16 @@ def outcome(profile, details):
         return "Witness recorded. Independent replay status: " + ", ".join(map(str, details["replays"])) + "."
     if stage == "replay" or attempt.get("outcome") == "proved-pending-replay":
         return "Witness recorded. Awaiting accepted independent Lean replay."
+    if attempt.get("outcome") == "stagnated":
+        reason = attempt.get("obstruction")
+        description = ("Search exhausted its proposed alternatives" if reason == "alternatives-exhausted"
+                       else "Search stagnated")
+        result = f"{description} after {budget.get('consumed_steps', 'unknown')} of {budget.get('admitted_max_steps', 'unknown')} steps."
+        if reason and reason != "alternatives-exhausted":
+            result += f" Recorded reason: {reason}."
+        if stage == "native-search" and details["target"].get("certificate_ids") == []:
+            result += " No proof witness was produced."
+        return result
     return "Unverified. No accepted parent replay established."
 
 
