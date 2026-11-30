@@ -24,6 +24,27 @@
     "replay": {
       "path": "control/fresh-replay.json",
       "sha256": "sha256:c0d8b11f4715b4a9e60243691ccc20d36d0ba4bd6a23a431fcb1d80579073e7e"
+    },
+    "parent_check": {
+      "sha256": "sha256:a1881ce5f5008856dea69a1b5ba6b2c5f435ed8a6f3329292e3703b17f9e78a6",
+      "record": {
+        "checker_source": "sha256:e6982211baccbcc526aef3739fd2362fd7ff6d226579bd67ee38007669693a28",
+        "compiled_modules": {
+          "WorkbenchControl": "sha256:41d47e4618a27682c25979368a55381ccef48ae13641c167f363007cd033efb5",
+          "WorkbenchParent": "sha256:0012560c0b9f2070472562457b58c1c3b62e0080a99fd5b454b38ce7a17bc73f"
+        },
+        "control_declaration": "claim_pythagorean_triple_coprime_parity",
+        "control_source": "sha256:f8d7921df16f13db5b0352046b1bf76a144eedac981676b1c64d5f4d8361481f",
+        "environment_hash": "sha256:70a31ed47a28824286d724d5739390b16a5b01f3de4f143fb7f42787445d91c6",
+        "exit_code": 0,
+        "format": "atp-workbench-kernel-control-v1",
+        "lean": "Lean (version 4.10.0-rc1, x86_64-unknown-linux-gnu, commit 3b58e0649156, Release)",
+        "mathlib": "29dcec074de168ac2bf835a77ef68bbe069194c5",
+        "output": "Lean kernel accepted the control at the original parent type",
+        "parent_declaration": "claim_pythagorean_triple_coprime_parity",
+        "parent_module_source": "sha256:1099273f8c352a24f7472f726f9a0da89d43c80bf52858e96121f9edc6fc040a",
+        "parent_source": "sha256:053382fc77f00d133c32a01f2e6090a059bd4aa565637cc2fa760a52f1bd0f99"
+      }
     }
   }
 }

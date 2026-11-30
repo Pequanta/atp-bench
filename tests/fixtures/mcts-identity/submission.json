@@ -1,0 +1,244 @@
+{
+  "request_id": "f438b72ae52e4298b570021619af5513",
+  "request": {
+    "spec": {
+      "theorem": "For every proposition P, P implies P.",
+      "definitions": {},
+      "assumptions": [],
+      "quantifier_domains": {},
+      "allowed_background": [],
+      "targets": [
+        "For every proposition P, P implies P."
+      ],
+      "verification_policy": {
+        "independent_lean_replay": true
+      }
+    },
+    "workspace": "live",
+    "max_cycles": 1,
+    "max_research": 0,
+    "timeout_seconds": 240,
+    "expires_at": 1796081587.9079397
+  },
+  "profile": {
+    "mode": "live",
+    "native_search": true,
+    "independent_replay": true,
+    "binding": {
+      "format": "persistent-atp-formal-binding-v1",
+      "deployment_id": "mcts-source-aware",
+      "profile": "puct",
+      "backend": "mcts-actor-critic",
+      "environment_id": "mathlib-4.10-rc1",
+      "environment_hash": "sha256:70a31ed47a28824286d724d5739390b16a5b01f3de4f143fb7f42787445d91c6",
+      "profile_config_hash": "sha256:45e0053762858da6a444fa6aab6857639a6655bc28fddd427d11af5646614b5a",
+      "model": {
+        "tactic_model_artifact": "sha256:9f7909d7e4c6c023c970dd88d4b6c4d1a3e3bed00ad8d5a362d0ae0f1a6c337f"
+      }
+    },
+    "formal": {
+      "url": "http://127.0.0.1:8000",
+      "deployment_id": "mcts-source-aware",
+      "profile": "puct",
+      "timeout": 90.0,
+      "max_steps": 100,
+      "wall_clock_ms": 30000,
+      "replay_steps": 128,
+      "replay_wall_clock_ms": 60000,
+      "poll_seconds": 0.25,
+      "mode": "real",
+      "reuse_lean": null,
+      "reuse_environment": null
+    },
+    "intake": {
+      "provider": "DeepSeek",
+      "toolchain": "leanprover/lean4:v4.10.0-rc1",
+      "imports": [
+        "Init",
+        "Mathlib"
+      ],
+      "text_tokens": 8192,
+      "timeout": 60.0,
+      "lemma_reuse": "disabled",
+      "review_attempts": 2
+    },
+    "intake_identity": "sha256:579fb1656fa00edd7fb8670d9fe270a4fa0b949c414f42f59151384c5e91e9c9"
+  },
+  "report": {
+    "attachment": null,
+    "audit": {
+      "audit_status": "ok",
+      "event_hash": "sha256:f781fca02d76875d7a02d15ad94304e60a2e93c91924a0dc0198b7e05c7a29c9",
+      "execution_settled": true,
+      "formal_verified": true,
+      "operation_id": "af58719d-b348-483c-8ac9-dfc60f543be2",
+      "projection_lag": 0,
+      "rendering_incomplete": true,
+      "revision": 9,
+      "summary": "Target is lean-verified through independently replayed, committed evidence."
+    },
+    "blocking_operations": [],
+    "blocking_tasks": [],
+    "claim_status": "lean-verified",
+    "cycle": {
+      "budget": {
+        "admitted_max_steps": 100,
+        "admitted_wall_clock_ms": 30000,
+        "consumed_steps": 18,
+        "consumed_steps_exact": true,
+        "max_steps_reduced": false,
+        "remaining_steps": 82,
+        "requested_max_steps": 100,
+        "requested_wall_clock_ms": 30000,
+        "verification_max_steps": 1024,
+        "wall_clock_reduced": false
+      },
+      "claim_id": "proof4e91b3a23b5446ea96d179a3/c-1",
+      "cycle_disposition": "formal-executed",
+      "execution_settled": true,
+      "mathematical_disposition": "lean-verified",
+      "rendering_incomplete": true,
+      "replay_status": "verified",
+      "run_id": "proof4e91b3a23b5446ea96d179a3/fr-60534459655490401661675599237849250226293928398948446378559395540947063568540"
+    },
+    "cycles_used": 1,
+    "errors": [],
+    "event_hash": "sha256:f781fca02d76875d7a02d15ad94304e60a2e93c91924a0dc0198b7e05c7a29c9",
+    "evidence_matches_status": true,
+    "evidence_references": {
+      "export_artifact": "sha256:208e8496778c8cf7c967230aba3af4f5ad61a5938d031a9045b12c7d932f8bfb",
+      "operations": {
+        "audit": {
+          "operation_id": "4b84a71e5c0645b990a16dbf2019eac7",
+          "workspace_id": "live"
+        },
+        "create": {
+          "operation_id": "f0934e580cdc430ea80500c61493b319",
+          "workspace_id": "live"
+        },
+        "cycle-1": {
+          "operation_id": "9fddd289deec481e8d7b9b2a21061486",
+          "workspace_id": "live"
+        },
+        "export": {
+          "operation_id": "2a3b0812a65e40a8a50b08347cda24de",
+          "workspace_id": "live"
+        }
+      }
+    },
+    "execution_may_continue": false,
+    "execution_settled": true,
+    "export": {
+      "audit_status": "ok",
+      "event_hash": "sha256:f781fca02d76875d7a02d15ad94304e60a2e93c91924a0dc0198b7e05c7a29c9",
+      "execution_settled": true,
+      "export_artifact": "sha256:208e8496778c8cf7c967230aba3af4f5ad61a5938d031a9045b12c7d932f8bfb",
+      "formal_verified": true,
+      "operation_id": "23617b27-a24b-4fd4-86ee-e741effe562e",
+      "projection_lag": 0,
+      "rendering_incomplete": true,
+      "revision": 9,
+      "summary": "Target is lean-verified through independently replayed, committed evidence."
+    },
+    "formal_verified": true,
+    "literal_target": "For every proposition P, P implies P.",
+    "literal_target_incomplete": false,
+    "operation_execution": {
+      "audit": {
+        "error_code": null,
+        "execution_settled": true,
+        "lifecycle": "succeeded",
+        "observation_version": 2,
+        "operation_ref": {
+          "operation_id": "4b84a71e5c0645b990a16dbf2019eac7",
+          "workspace_id": "live"
+        },
+        "reconciliation_receipt": null,
+        "request_id": "43c6bf6d6fdb503474f01f1e992e3fb6fcd5808f1389075d56054fb38fe4e15f",
+        "summary": "Target is lean-verified through independently replayed, committed evidence."
+      },
+      "create": {
+        "error_code": null,
+        "execution_settled": true,
+        "lifecycle": "succeeded",
+        "observation_version": 2,
+        "operation_ref": {
+          "operation_id": "f0934e580cdc430ea80500c61493b319",
+          "workspace_id": "live"
+        },
+        "reconciliation_receipt": null,
+        "request_id": "21274a2d6dd03303e6ceccb84c803869df4d6f056f54dd7372fe4ed997e2c9d0",
+        "summary": "claim remains provisional; independent Lean replay not recorded"
+      },
+      "cycle-1": {
+        "error_code": null,
+        "execution_settled": true,
+        "lifecycle": "succeeded",
+        "observation_version": 12,
+        "operation_ref": {
+          "operation_id": "9fddd289deec481e8d7b9b2a21061486",
+          "workspace_id": "live"
+        },
+        "reconciliation_receipt": null,
+        "request_id": "431bbdbaf3ed46d7a2517347a4552892a1d7f3324401472de08784aca534f5eb",
+        "summary": null
+      },
+      "export": {
+        "error_code": null,
+        "execution_settled": true,
+        "lifecycle": "succeeded",
+        "observation_version": 2,
+        "operation_ref": {
+          "operation_id": "2a3b0812a65e40a8a50b08347cda24de",
+          "workspace_id": "live"
+        },
+        "reconciliation_receipt": null,
+        "request_id": "a4d838e4467f9025d096638599b7f2586f0de9445e0217fe989481c078202601",
+        "summary": "Target is lean-verified through independently replayed, committed evidence."
+      }
+    },
+    "operation_states": {
+      "audit": "succeeded",
+      "create": "succeeded",
+      "cycle-1": "succeeded",
+      "export": "succeeded"
+    },
+    "operations": {
+      "audit": {
+        "operation_id": "4b84a71e5c0645b990a16dbf2019eac7",
+        "workspace_id": "live"
+      },
+      "create": {
+        "operation_id": "f0934e580cdc430ea80500c61493b319",
+        "workspace_id": "live"
+      },
+      "cycle-1": {
+        "operation_id": "9fddd289deec481e8d7b9b2a21061486",
+        "workspace_id": "live"
+      },
+      "export": {
+        "operation_id": "2a3b0812a65e40a8a50b08347cda24de",
+        "workspace_id": "live"
+      }
+    },
+    "proof_formal_verified": true,
+    "proof_id": "proof4e91b3a23b5446ea96d179a3",
+    "reason": "lean-verified",
+    "rendering_incomplete": true,
+    "requests": {
+      "audit": "43c6bf6d6fdb503474f01f1e992e3fb6fcd5808f1389075d56054fb38fe4e15f",
+      "create": "21274a2d6dd03303e6ceccb84c803869df4d6f056f54dd7372fe4ed997e2c9d0",
+      "cycle-1": "431bbdbaf3ed46d7a2517347a4552892a1d7f3324401472de08784aca534f5eb",
+      "export": "a4d838e4467f9025d096638599b7f2586f0de9445e0217fe989481c078202601"
+    },
+    "research": null,
+    "research_used": 0,
+    "revision": 9,
+    "target_artifact": {
+      "hash": "sha256:5e0d23d562d190617615fdf43a572b1b17361f057c6787dad387880eebcfc9ad",
+      "media_type": "application/json",
+      "size_bytes": 254
+    },
+    "task_id": "b24e3437af1d146e46d1efd06fbdf6a9a7117787129093ca4bad234163495c77"
+  }
+}

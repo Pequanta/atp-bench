@@ -1,4 +1,5 @@
 """Pinned roles in a workbench archive. Legacy links stored hashes keyed by filename."""
+import json
 from pathlib import Path
 import re
 
@@ -17,6 +18,10 @@ LEGACY_PATHS = {
 CONTROL_ROLES = {"control_source", "compilation", "replay"}
 
 
+def record_bytes(record):
+    return json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+
+
 def load_manifest(path):
     from omegaclaw.specification import parse_json
 
@@ -26,16 +31,21 @@ def load_manifest(path):
         raise ValueError("Unsupported workbench archive manifest.")
     roles = manifest.get("artifacts")
     required = {"proof_export", "task_report"}
-    allowed = required | CONTROL_ROLES | {"receiver_log"}
+    allowed = required | CONTROL_ROLES | {"receiver_log", "parent_check"}
     if not isinstance(roles, dict) or not required <= roles.keys() <= allowed:
         raise ValueError("Archive manifest requires proof_export and task_report and recognized artifact roles.")
-    if roles.keys() & CONTROL_ROLES and not CONTROL_ROLES <= roles.keys():
+    if roles.keys() & (CONTROL_ROLES | {"parent_check"}) and not CONTROL_ROLES <= roles.keys():
         raise ValueError("A Lean control requires control_source, compilation and replay roles.")
     if "control_declaration" in manifest and (not CONTROL_ROLES <= roles.keys() or
             not isinstance(manifest["control_declaration"], str) or not manifest["control_declaration"].strip()):
         raise ValueError("control_declaration must name a declaration in the supplied Lean control.")
     paths = set()
     for role, record in roles.items():
+        if role == "parent_check" and isinstance(record, dict) and "record" in record:
+            if (set(record) != {"record", "sha256"} or not isinstance(record["record"], dict)
+                    or record["sha256"] != digest(record_bytes(record["record"]))):
+                raise ValueError("Content hash mismatch for inline parent_check.")
+            continue
         if (not isinstance(record, dict) or set(record) != {"path", "sha256"}
                 or not isinstance(record["path"], str) or not isinstance(record["sha256"], str)
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", record["sha256"])):
@@ -57,6 +67,11 @@ class ArchiveFiles:
 
     def read(self, role):
         record = self.roles[role]
+        if role == "parent_check" and "record" in record:
+            raw = record_bytes(record["record"])
+            if digest(raw) != record["sha256"]:
+                raise ValueError("Content hash mismatch for inline parent_check.")
+            return raw
         path = self.directory / record["path"]
         if self.manifest and not path.resolve().is_relative_to(self.directory):
             raise ValueError(f"Archive role {role} resolves outside the archive.")

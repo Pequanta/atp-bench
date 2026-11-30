@@ -150,11 +150,15 @@ def readable_evidence(store, row):
                   "Replay receipt: " + str(proof.get("receipt_artifact") or "unavailable")])
     if attempt:
         budget = attempt["budget"]
-        lines.append(f"Parent search {attempt['run_id']} · {attempt['outcome']} · "
+        disposition = ("produced a witness for replay" if attempt["outcome"] == "proved-pending-replay"
+                       else attempt["outcome"])
+        lines.append(f"Parent search {attempt['run_id']} · {disposition} · "
                      f"{budget.get('consumed_steps', 'unknown')} of {budget.get('admitted_max_steps', 'unknown')} steps")
         lines.append("Provider check record: " + str(attempt.get("binding") or "unavailable"))
     if proof:
         lines.extend([f"Verified parent declaration: {proof['lean_name']} · {proof['declaration_id']}",
+                      f"Proof journal revision: {details[0]['revision']}",
+                      "Independent replayer: " + proof["replay_actor"],
                       "Accepted alignments: " + ", ".join(proof["alignments"]),
                       f"Replayed certificate: {proof['certificate_hash']} · {proof['replay_id']}"])
     for operation, entry in report.get("operation_execution", {}).items():

@@ -41,7 +41,19 @@ atp link-evidence 1 /path/to/primitive-triple-mcts-20261130 --manifest examples/
 atp link-evidence 2 /path/to/fe-managed-mcts-20261130 --manifest examples/archives/fe-managed-mcts-20261130.json
 ```
 
-The manifest format is `atp-workbench-archive-v1`. Its `artifacts` object assigns each role a path relative to the archive root and a `sha256:<64 lowercase hex digits>` content address. Every archive supplies `proof_export` and `task_report`. It can include a `receiver_log`. A separate Lean control supplies `control_source`, `compilation`, and `replay`. Set `control_declaration` when the control uses a different Lean name for the aligned proposition. The reader checks the complete proposition and requires each receipt to identify the selected declaration, source, and environment. If the managed run lacks an environment check record, the view identifies the successful local checks and the missing comparison.
+The manifest format is `atp-workbench-archive-v1`. Its `artifacts` object assigns files a role, an archive-relative path, and a `sha256:<64 lowercase hex digits>` content address. Every archive supplies `proof_export` and `task_report`. It can include a `receiver_log`. The reader compares the proof ID, submitted statement, and every recorded journal revision, event hash and export address. The primitive-triple receiver crashed before recording the journal head. Its evidence view identifies the independently recovered export.
+
+A separate Lean control supplies `control_source`, `compilation`, and `replay`. Set `control_declaration` if the control theorem has a different name from the parent. A successful receipt for the named source establishes what compiled locally. Attributing that result to the parent also requires a matching managed environment and a `parent_check` kernel receipt. Both example manifests include one.
+
+Archive maintainers can generate the receipt with the engine and workbench packages available to Python and the archived Lean and Mathlib versions installed. Run this once on the trusted archive.
+
+```sh
+python -m atp_workbench.control_check /path/to/archive /path/to/manifest.json \
+  --lean /path/to/toolchain/bin/lean --packages /path/to/project/.lake/packages \
+  > /path/to/archive/parent-check.json
+```
+
+Add `parent_check` to the manifest with the relative path and SHA-256 of that file. The example manifests embed the receipt under `record` and hash its compact, sorted-key UTF-8 JSON. The check elaborates the exported parent proposition in its original source context, compiles the control in a separate module, and asks the Lean kernel to accept the named control theorem as a proof of that parent type. The generator supports the statement-only theorem form emitted by intake. Reading or linking an archive requires no Lean installation and runs no proof operations.
 
 You can put the manifest in the archive under `workbench-archive.json` and omit the flag. Directory-only links to the original primitive-triple layout and previously saved links remain readable. Linking with a manifest saves its role assignments and hashes in the conversation. Inspection reads that snapshot and reports missing or changed files. Explicitly linking the archive again with a manifest updates the saved assignments. All records open offline.
 

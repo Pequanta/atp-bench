@@ -7,6 +7,7 @@ from .archive_manifest import ArchiveFiles, CONTROL_ROLES, DEFAULT_NAME, LEGACY_
 
 from .render import digest
 
+
 def link_archive(store, number, path, manifest=None):
     directory = Path(path).expanduser().resolve()
     if not directory.is_dir():
@@ -30,29 +31,50 @@ def axiom_check_matches(output, name):
     return any(re.fullmatch(pattern, line.strip()) for line in output.splitlines())
 
 
-def declaration_matches(code, name, lean_type):
-    # These archives retain source and named axiom checks. Compare the complete
-    # signature, permitting line wrapping and explicit parentheses on typed binders.
-    if any(token in code for token in ('/-', '"', '`')):
-        return False
-    code = "\n".join(line.split("--", 1)[0] for line in code.splitlines())
-    header = rf"^theorem[ \t]+{re.escape(name)}[ \t]*:[ \t]*(.*(?:\n[ \t]+.*)*)"
-    matches = re.findall(header, code, flags=re.MULTILINE)
-    if len(matches) != 1:
-        return False
-    if matches[0].startswith(lean_type + " :="):
-        return True
-    if re.search(r"\b(?:by|do|match|let|where|have|calc)\b", lean_type):
-        return False  # These expressions can depend on Lean layout.
+def check_report_head(envelope, bundle, export_hash, files):
+    revision, event_hash = bundle["head"]
+    expected = {"revision": revision, "project_revision": revision, "event_hash": event_hash,
+                "journal_hash": event_hash, "export_artifact": export_hash, "proof_id": bundle["proof_id"]}
 
-    def signature(text):
-        text = " ".join(text.split())
-        # Only remove grouping for an entire simple binder immediately followed
-        # by a comma. Preserve parentheses in the type and the proposition body.
-        binder = r"([∀∃]) \(([\w' ]+ : [\w.']+(?: → [\w.']+)*)\),"
-        return re.sub(binder, r"\1 \2,", text)
+    def check_fields(*sections):
+        matched = set()
+        for section in sections:
+            if section is None:
+                continue
+            if not isinstance(section, dict):
+                raise ValueError("malformed report head")
+            for field, value in expected.items():
+                observed = section.get(field)
+                if observed is None:
+                    continue
+                if type(observed) is not type(value) or observed != value:
+                    raise ValueError(f"report {field} differs from the linked export (reported {observed}, export {value})")
+                if field != "proof_id":
+                    matched.add(field)
+        return matched
 
-    return signature(matches[0]).startswith(signature(lean_type) + " :=")
+    final = envelope["final"]
+    final_fields = check_fields(final, final.get("audit"), final.get("export"), final.get("evidence_references"))
+    exported = envelope.get("export") or {}
+    check_fields(envelope, envelope.get("status"), exported, exported.get("result"), envelope.get("evidence_references"))
+    for section in (final, envelope):
+        pointer = (section.get("evidence_references") or {}).get("export")
+        if pointer is None:
+            continue
+        if isinstance(pointer, str) and pointer.startswith("sha256:"):
+            if pointer != export_hash:
+                raise ValueError("report export address differs from the linked export")
+        else:
+            report_path = files.directory / files.roles["task_report"]["path"]
+            export_path = files.directory / files.roles["proof_export"]["path"]
+            if not isinstance(pointer, str) or (report_path.parent / pointer).resolve() != export_path.resolve():
+                raise ValueError("report export path differs from the linked export")
+        if section is final:
+            final_fields.add("export")
+    if not final_fields:
+        return (f"Independently recovered export at revision {revision}. "
+                "The final report supplied no journal head or export address.")
+    return f"Export at revision {revision}. Matched final report fields: " + ", ".join(sorted(final_fields)) + "."
 
 
 def inspect_archive(directory, inventory, statement):
@@ -63,13 +85,16 @@ def inspect_archive(directory, inventory, statement):
 
     files = ArchiveFiles(directory, inventory)
     raw = files.read("proof_export")
-    report = json.loads(files.read("task_report"))["final"]
+    envelope = json.loads(files.read("task_report"))
+    report = envelope["final"]
     bundle, service = exported_service(raw)
     proof = bundle["proof_id"]
     claim = service.view.node(proof + "/c-1").fields
     if (report["proof_id"] != proof or statement != claim["claim_text"]
             or (not report.get("literal_target_incomplete") and statement != report["literal_target"])):
         raise ValueError("managed archive target differs from the submitted theorem")
+    export_hash = digest(raw)
+    provenance = check_report_head(envelope, bundle, export_hash, files)
     target = stages(raw)["target"]
     attempt = parent_attempt(service, target)
     if not attempt:
@@ -104,7 +129,7 @@ def inspect_archive(directory, inventory, statement):
              f"{budget.get('consumed_steps', 'unknown')} of {budget.get('admitted_max_steps', 'unknown')} steps · "
              f"{attempt['outcome']} ({attempt['obstruction']}).",
              f"Search actor: {attempt['author'] or 'unknown'} · source {source} · environment {env}",
-             f"Provider binding: {attempt['binding']} · proof export {digest(raw)}"]
+             f"Provider binding: {attempt['binding']} · proof export {export_hash}", provenance]
     if attempt["outcome"] in {"budget-exhausted", "stagnated"}:
         lines.append("The managed search returned unresolved.")
     if "receiver_log" in files.roles:
@@ -123,10 +148,6 @@ def inspect_archive(directory, inventory, statement):
         code = files.read("control_source")
         parent_name = declaration["lean_name"]
         name = inventory.get("control_declaration", parent_name)
-        if not declaration_matches(service.artifacts.get(source).decode(), parent_name, declaration["lean_type"]):
-            raise ValueError("aligned source differs from the recorded declaration type")
-        if not declaration_matches(code.decode(), name, declaration["lean_type"]):
-            raise ValueError("control proposition differs from the aligned parent")
         source_hash = digest(code)
         records = {}
         for role in ("compilation", "replay"):
@@ -149,14 +170,21 @@ def inspect_archive(directory, inventory, statement):
             if (environment["environment_hash"] != env or f"version {version}," not in lean
                     or environment["serving_release"]["mathlib_expected_pin"] != mathlib):
                 raise ValueError("provider and control environment mismatch")
-            lines.append(f"Compiled and replayed against {parent_name}.")
-        else:
-            lines.append(f"The compilation and replay records report success for {name}. "
-                         "The managed run lacks an environment check record for comparison.")
         lines.extend([f"Control declaration: {name}", f"Control source: {source_hash} · {lean} · Mathlib {mathlib}",
                       *(f"{role.capitalize()} record: {files.roles[role]['path']} · {files.roles[role]['sha256']}"
                         for role in ("compilation", "replay"))])
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+        lines.append(f"The compilation and replay records report success for {name}.")
+        if not environment_ref:
+            lines.append("The managed run lacks an environment check record for comparison.")
+        elif "parent_check" not in files.roles:
+            lines.append("Parent type binding unconfirmed. No kernel check at the original parent type was supplied.")
+        else:
+            from .control_check import check_inputs, verify_record
+            _, expected = check_inputs(service.artifacts.get(source), declaration, code, name, env, lean, mathlib)
+            verify_record(json.loads(files.read("parent_check")), expected)
+            lines.append(f"Compiled and replayed against {parent_name}.")
+            lines.append(f"Original parent type checked by Lean kernel · {files.roles['parent_check']['sha256']}")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         lines.append(f"Control check unconfirmed: {exc}")
     return lines
 

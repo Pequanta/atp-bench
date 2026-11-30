@@ -57,8 +57,9 @@ def test_saved_benchmark_has_three_independent_records(tmp_path, runs):
         assert view.index("Current workbench") < view.index("External managed task") < view.index("Separate Lean control")
         for phrase in ("Settled after one scripted", "Provisional.", "pending review", "no review action",
                        "Exact alignment accepted", "144 of 144", "receiver crash before research dispatch",
-                       "Compiled and replayed against claim_", "author unknown"):
+                       "Parent type binding unconfirmed", "Independently recovered export at revision 7", "author unknown"):
             assert phrase in view
+        assert "Compiled and replayed against" not in view
         assert evidence(store.get(1)) == machine
         second = store.submit(row["statement"] + " Different conclusion.")
         link_archive(store, second["number"], archive)
@@ -131,16 +132,6 @@ def test_lean_axiom_audit_requires_the_complete_named_result(output):
     assert not axiom_check_matches("'wb_identity' depends on axioms: [sorryAx]", "wb_identity")
 
 
-def test_control_signature_preserves_the_hypotheses_and_conclusion():
-    from atp_workbench.archives import declaration_matches
-
-    target = "∀ (P : Prop), P → P"
-    source = "theorem wb_identity :\n    ∀ P : Prop,\n      P → P := by\n  intro P h\n  exact h\n"
-    assert declaration_matches(source, "wb_identity", target)
-    assert not declaration_matches(source.replace("P → P", "True"), "wb_identity", target)
-    assert not declaration_matches(source.replace("wb_identity", "other_identity"), "wb_identity", target)
-
-
 MANIFESTS = Path(__file__).resolve().parents[1] / "examples/archives"
 
 
@@ -164,6 +155,11 @@ def test_manifest_archives_through_terminal(tmp_path, runs, archive_name, contro
     assert "Compiled and replayed against" in view and "Control declaration: " + control + "\n" in view
     for role in ("compilation", "replay"):
         assert roles[role]["sha256"] in view and roles[role]["path"] in view
+    assert roles["parent_check"]["sha256"] in view
+    if archive_name.startswith("primitive-triple"):
+        assert "Independently recovered export at revision 7" in view
+    else:
+        assert "Export at revision 9. Matched final report fields" in view
     assert "diagnostic unavailable" not in view
     assert not (tmp_path / "engine").exists()
     with closing(Sessions(tmp_path)) as store:
@@ -232,3 +228,96 @@ def test_axiom_free_control_is_bound_in_both_receipts(tmp_path, runs):
         view = readable_evidence(store, row)
         assert "replay.json lacks a successful check for this source and declaration" in view
         assert "records report success" not in view
+
+
+@pytest.mark.parametrize(("location", "field", "wrong"), [
+    (("final",), "revision", 8), (("final", "audit"), "event_hash", "sha256:" + "f" * 64),
+    (("final", "export"), "export_artifact", "sha256:" + "f" * 64),
+    (("export",), "project_revision", 8), (("export", "result"), "revision", 8),
+    (("final", "evidence_references"), "export_artifact", "sha256:" + "f" * 64),
+    (("evidence_references",), "export", "another-export.json"),
+])
+def test_archive_rejects_conflicting_report_pointers(tmp_path, runs, location, field, wrong):
+    from atp_workbench.archives import inspect_archive
+    from atp_workbench.render import digest
+
+    archive = "fe-managed-mcts-20261130"
+    manifest = json.loads((MANIFESTS / (archive + ".json")).read_bytes())
+    roles = manifest["artifacts"]
+    for role in ("proof_export", "task_report"):
+        path = Path(roles[role]["path"])
+        (tmp_path / path).parent.mkdir(exist_ok=True)
+        shutil.copyfile(runs / archive / path, tmp_path / path)
+    path = tmp_path / roles["task_report"]["path"]
+    envelope = json.loads(path.read_bytes())
+    section = envelope
+    for part in location:
+        section = section[part]
+    section[field] = wrong
+    path.write_text(json.dumps(envelope))
+    roles["task_report"]["sha256"] = digest(path.read_bytes())
+    with pytest.raises(ValueError, match="differs from the linked export"):
+        inspect_archive(tmp_path, manifest, envelope["final"]["literal_target"])
+
+
+def test_archive_rejects_kernel_receipt_for_another_control(runs):
+    from atp_workbench.archive_manifest import record_bytes
+    from atp_workbench.archives import inspect_archive
+    from atp_workbench.render import digest
+
+    archive = "fe-managed-mcts-20261130"
+    manifest = json.loads((MANIFESTS / (archive + ".json")).read_bytes())
+    directory = runs / archive
+    roles = manifest["artifacts"]
+    statement = json.loads((directory / roles["task_report"]["path"]).read_bytes())["final"]["literal_target"]
+    record = roles["parent_check"]["record"]
+    record["control_source"] = "sha256:" + "1" * 64
+    roles["parent_check"]["sha256"] = digest(record_bytes(record))
+    view = "\n".join(inspect_archive(directory, manifest, statement))
+    assert "kernel check differs from the parent, control, checker or environment" in view
+    assert "Compiled and replayed against" not in view
+    assert "managed search returned unresolved" in view
+
+
+def test_kernel_checks_the_original_carrier_type():
+    from atp_workbench.control_check import check_inputs, run_kernel_check, verify_record
+
+    installed = Path.home() / ".elan/toolchains/leanprover--lean4---v4.10.0-rc1/bin/lean"
+    lean = Path(os.environ.get("ATP_TEST_LEAN", installed))
+    if not lean.is_file():
+        pytest.skip("set ATP_TEST_LEAN to run the pinned Lean kernel counterexample")
+    target = "∀ x : Carrier, x = x"
+    declaration = {"lean_name": "parent", "lean_type": target}
+    parent = ("namespace First\nabbrev Carrier := Nat\nend First\nopen First\n"
+              f"theorem parent : {target} := by\n  exact persistent_atp_pending_proof\n").encode()
+
+    def source(carrier):
+        return (f"namespace Second\nabbrev Carrier := {carrier}\nend Second\nopen Second\n"
+                f"theorem carrierRefl : {target} := fun _ => rfl\n").encode()
+
+    control = source("Nat")
+    module, expected = check_inputs(parent, declaration, control, "carrierRefl", "env", "lean", "mathlib")
+    record = {**expected, **run_kernel_check(lean, [], module, control, "carrierRefl")}
+    verify_record(record, expected)
+    different_control = source("Int")
+    _, different = check_inputs(parent, declaration, different_control, "carrierRefl", "env", "lean", "mathlib")
+    with pytest.raises(ValueError, match="kernel check differs"):
+        verify_record(record, different)
+    with pytest.raises(ValueError, match="Lean kernel rejected the control at the original parent type"):
+        run_kernel_check(lean, [], module, different_control, "carrierRefl")
+
+
+def test_partial_report_head_checks_each_available_field(tmp_path):
+    from atp_workbench.archives import check_report_head
+    from atp_workbench.archive_manifest import ArchiveFiles
+
+    address = "sha256:" + "3" * 64
+    files = ArchiveFiles(tmp_path, {})
+    bundle = {"proof_id": "p", "head": [9, "sha256:" + "a" * 64]}
+    report = {"final": {"proof_id": "p", "revision": None, "event_hash": None}}
+    assert "Independently recovered export at revision 9" in check_report_head(report, bundle, address, files)
+    report["final"]["evidence_references"] = {"export": address}
+    assert "Matched final report fields: export." in check_report_head(report, bundle, address, files)
+    report["final"]["revision"] = 8
+    with pytest.raises(ValueError, match="report revision differs"):
+        check_report_head(report, bundle, address, files)
