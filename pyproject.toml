@@ -9,7 +9,14 @@ description = "Terminal workbench for Persistent ATP"
 readme = "README.md"
 requires-python = ">=3.11"
 
+[project.scripts]
+atp = "atp_workbench.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["atp_workbench*"]
 namespaces = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

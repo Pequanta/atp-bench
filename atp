@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Run the application from source with the configured engine interpreter."""
+import os
+from pathlib import Path
+import sys
+
+app = Path(__file__).resolve().parent
+paths = [str(app / "src")]
+engine = app.parent
+if (engine / "src/omegaclaw/workbench.py").is_file():
+    paths.extend(str(engine / path) for path in ("src", "packages/persistent-atp-client/src"))
+if os.environ.get("PYTHONPATH"):
+    paths.append(os.environ["PYTHONPATH"])
+os.environ["PYTHONPATH"] = os.pathsep.join(paths)
+os.execv(sys.executable, [sys.executable, "-m", "atp_workbench", *sys.argv[1:]])
