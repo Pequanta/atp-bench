@@ -4,14 +4,14 @@ import sqlite3
 import sys
 import time
 
-from .intake import TIME_LIMIT
+from .intake import TIME_LIMIT, statement_text
 from .protocol import notify
 from .render import PHASES, display_text, evidence, summary
 from .runtime import ensure_service, stop_service, workspace
 from .service import serve
 from .sessions import Sessions
 
-HELP = ("Type ‘Prove …’ to submit a theorem. Use status, evidence, list, open NUMBER, or exit.\n"
+HELP = ("Paste a theorem or type draft. Finish on a separate line with :preview or :cancel. Use status, evidence, list, open NUMBER, or exit.\n"
         "Each submission allows one reference cycle and four minutes. Exit leaves it running.")
 
 
@@ -29,6 +29,44 @@ def history(store):
     for row in rows:
         title = display_text(row["statement"]).splitlines()[0]
         print(f"#{row['number']}  {title}  [{PHASES.get(row['phase'], 'Processing.')}]")
+
+
+def draft(first_line=None):
+    lines = [] if first_line is None else [first_line]
+    print("Enter theorem lines. Use :preview to finish, :cancel to discard. "
+          "Double a leading colon to enter a literal command.")
+    try:
+        while True:
+            line = input("… ")
+            if line == ":cancel":
+                break
+            if line != ":preview":
+                lines.append(line[1:] if line.startswith("::") else line)
+                continue
+            statement = "\n".join(lines)
+            print("Draft preview")
+            print(display_text(statement))
+            try:
+                statement_text(statement)
+                valid = True
+            except ValueError as exc:
+                print(display_text(exc))
+                valid = False
+            while True:
+                choice = input("Submit, Edit or Cancel? " if valid else "Edit or Cancel? ").strip().casefold()
+                if choice == "submit" and valid:
+                    return statement
+                if choice == "edit":
+                    lines.clear()
+                    print("Enter the revised theorem in full, then :preview.")
+                    break
+                if choice == "cancel":
+                    print("Draft discarded.")
+                    return None
+    except (EOFError, KeyboardInterrupt):
+        print()
+    print("Draft discarded.")
+    return None
 
 
 def interact(store, home):
@@ -50,9 +88,7 @@ def interact(store, home):
         if not command:
             continue
         try:
-            if command.startswith(("prove ", "prove\t")):
-                number = submit(store, home, text)
-            elif command == "list" or command == "show my earlier theorems":
+            if command == "list" or command == "show my earlier theorems":
                 history(store)
             elif command.startswith("open "):
                 selected = store.get(int(command[5:].strip()))
@@ -64,8 +100,12 @@ def interact(store, home):
                     print("No saved theorems.")
                 else:
                     print(evidence(selected) if "evidence" in command else summary(selected))
-            else:
+            elif command == "help":
                 print(HELP)
+            else:
+                statement = draft(None if command == "draft" else text)
+                if statement is not None:
+                    number = submit(store, home, statement)
         except ValueError as exc:
             print(display_text(exc))
     print("Detached. Saved work is available next time.")

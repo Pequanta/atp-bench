@@ -82,7 +82,7 @@ def test_prompt_detaches_and_background_service_finishes(tmp_path):
                               timeout=30, check=True).stdout
 
     try:
-        assert "Saved as theorem #1" in run(text=STATEMENT + "\nexit\n")
+        assert "Saved as theorem #1" in run(text=STATEMENT + "\n:preview\nsubmit\nexit\n")
         assert "Unverified" in run("wait", "1", "--timeout", "20")
         assert claim_service(tmp_path) is None
         # A fresh prompt restores the result. Inspecting it creates zero new work.
@@ -137,3 +137,50 @@ def test_concurrent_first_launches(tmp_path):
             assert {r["literal_target"] for r in reports} == {"Prove A.", "Prove B."}
     finally:
         subprocess.run([*cmd, "shutdown"], env=env, capture_output=True, timeout=15, check=True)
+
+
+def test_pasted_draft_is_literal_and_confirmation_is_the_only_admission(tmp_path, monkeypatch, capsys):
+    from atp_workbench.cli import interact
+    first = "Prove the following claim."
+    last = "Derive and verify any supporting lemmas used."
+    lines = [first, "", "Let 0 < n < m, gcd(m,n) = 1, with exactly one even.",
+             "Set a = m² − n², b = 2mn, c = m² + n².", "status", "exit",
+             "Prove positivity, a² + b² = c², pairwise coprimality, and parity.", last, ""]
+    with closing(Sessions(tmp_path)) as store:
+        inputs = iter([*lines, ":preview", "submit", "exit"])
+
+        def read(prompt):
+            if prompt.startswith("Submit"):
+                assert not list(store.history())
+                assert "\n".join(lines) in capsys.readouterr().out
+            return next(inputs)
+
+        monkeypatch.setattr("builtins.input", read)
+        monkeypatch.setattr("atp_workbench.cli.notify", lambda home: None)
+        interact(store, tmp_path)
+        assert len(list(store.history())) == 1
+        row = store.get()
+        assert json.loads(row["request"])["spec"]["theorem"] == row["statement"] == "\n".join(lines)
+
+
+def test_draft_cancel_edit_eof_and_total_byte_limit(monkeypatch, capsys):
+    from atp_workbench.cli import draft
+
+    def enter(lines):
+        inputs = iter(lines)
+
+        def read(prompt):
+            try:
+                return next(inputs)
+            except StopIteration:
+                raise EOFError
+
+        monkeypatch.setattr("builtins.input", read)
+        return draft()
+
+    assert enter(["A", "", "exit", ":cancel"]) is None
+    assert enter(["unfinished"]) is None
+    assert enter(["a", ":preview", "cancel"]) is None
+    assert enter(["α" * 4095, "β", ":preview", "edit", " revised", "::preview", ":preview",
+                  "submit"]) == " revised\n:preview"
+    assert "8192 UTF-8 bytes" in capsys.readouterr().out
