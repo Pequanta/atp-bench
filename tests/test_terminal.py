@@ -83,10 +83,10 @@ def test_prompt_detaches_and_background_service_finishes(tmp_path):
 
     try:
         assert "Saved as theorem #1" in run(text=STATEMENT + "\n:preview\nsubmit\nexit\n")
-        assert "Unverified" in run("wait", "1", "--timeout", "20")
+        assert "Provisional" in run("wait", "1", "--timeout", "20")
         assert claim_service(tmp_path) is None
         # A fresh prompt restores the result. Inspecting it creates zero new work.
-        assert "Unverified" in run(text="what happened?\nexit\n")
+        assert "Provisional" in run(text="what happened?\nexit\n")
         evidence = json.loads(run("evidence"))
         assert evidence["literal_target"] == STATEMENT
         assert evidence["formal_verified"] is False
@@ -130,7 +130,7 @@ def test_concurrent_first_launches(tmp_path):
         for number in ("1", "2"):
             completed = subprocess.run([*cmd, "wait", number, "--timeout", "20"], env=env,
                                        text=True, capture_output=True, timeout=25, check=True)
-            assert "Unverified" in completed.stdout
+            assert "Provisional" in completed.stdout
         with closing(Sessions(tmp_path)) as store:
             reports = [json.loads(store.get(n)["report"]) for n in (1, 2)]
             assert len({r["proof_id"] for r in reports}) == 2
@@ -157,6 +157,7 @@ def test_pasted_draft_is_literal_and_confirmation_is_the_only_admission(tmp_path
 
         monkeypatch.setattr("builtins.input", read)
         monkeypatch.setattr("atp_workbench.cli.notify", lambda home: None)
+        monkeypatch.setattr("atp_workbench.cli.ensure_service", lambda home: None)
         interact(store, tmp_path)
         assert len(list(store.history())) == 1
         row = store.get()
@@ -182,5 +183,5 @@ def test_draft_cancel_edit_eof_and_total_byte_limit(monkeypatch, capsys):
     assert enter(["unfinished"]) is None
     assert enter(["a", ":preview", "cancel"]) is None
     assert enter(["α" * 4095, "β", ":preview", "edit", " revised", "::preview", ":preview",
-                  "submit"]) == " revised\n:preview"
+                  "submit"])[0] == " revised\n:preview"
     assert "8192 UTF-8 bytes" in capsys.readouterr().out

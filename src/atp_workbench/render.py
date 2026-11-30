@@ -1,20 +1,19 @@
-"""Plain-language presentation of persisted session state."""
+"""Read-only terminal views over saved requests and retained engine evidence."""
+import hashlib
 import json
+import re
+
+from .omega_channel import saved_profile
 
 
 PHASES = {
-    "queued": "Waiting for the workbench.",
-    "dispatching": "Handing the saved theorem to the engine.",
-    "create": "Creating the proof record.",
-    "cycle": "Running the reference cycle.",
-    "status": "Reading the receiver's status.",
-    "audit": "Checking the journal.",
-    "export": "Collecting evidence.",
-    "report": "Preparing the result.",
-    "reported": "Result saved.",
-    "done": "Finished.",
-    "needs-attention": "The service could not reconcile this task before its reporting deadline.",
-    "expired": "The deadline passed before dispatch. No proof work was started.",
+    "queued": "Queued.", "dispatching": "Handing the saved theorem to the engine.",
+    "create": "Creating the proof record.", "cycle": "Running a proof cycle.",
+    "status": "Reading receiver status.", "audit": "Checking the journal.",
+    "export": "Collecting evidence.", "report": "Preparing the report.",
+    "reported": "Report received.", "done": "Report received.",
+    "needs-attention": "Execution settlement unknown. Delivery needs attention.",
+    "expired": "Deadline passed before dispatch.", "unavailable": "Readiness check failed before dispatch.",
 }
 
 
@@ -22,34 +21,113 @@ def display_text(value):
     return "".join(c if c.isprintable() or c in "\n\t" else "�" for c in str(value))
 
 
-def summary(row):
-    heading = f"#{row['number']}  {display_text(row['statement'])}"
-    if row["report"] is None:
-        lines = [heading, PHASES.get(row["phase"], "Processing the saved task.")]
+def digest(raw):
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def profile_text(profile, request):
+    cycles, calls, seconds = (request[k] for k in ("max_cycles", "max_research", "timeout_seconds"))
+    parts = ["Scripted reference" if profile["mode"] == "reference" else "Live",
+             "one cycle" if cycles == 1 else f"{cycles} cycles",
+             "zero research calls" if calls == 0 else f"{calls} research calls",
+             "four-minute deadline" if seconds == 240 else f"{seconds}-second deadline"]
+    if profile.get("binding"):
+        pin = profile["binding"]
+        parts.extend([pin["deployment_id"] + " / " + pin["profile"], pin["environment_hash"]])
+        formal = profile["formal"]
+        parts.extend([f"search {formal['max_steps']} steps / {formal['wall_clock_ms']} ms",
+                      f"replay {formal['replay_steps']} steps / {formal['replay_wall_clock_ms']} ms"])
+    if not profile["native_search"] and not profile["independent_replay"]:
+        parts.append("native search and Lean replay unavailable")
     else:
-        report = json.loads(row["report"])
-        lines = [heading, "Unverified. This scripted reference run performs no Lean replay."]
-        settled = report.get("execution_settled")
-        if settled is True:
-            lines.append("The receiver has finished this task.")
-        elif settled is False:
-            lines.append("The receiver may still be working.")
-        else:
-            lines.append("The receiver's execution status is unknown.")
-        if report.get("reason"):
-            reason = display_text(report["reason"]).replace("_", " ").replace("-", " ").lower()
-            lines.append("Reason: " + reason)
-        for error in report.get("errors", []):
-            detail = error.get("summary") or error.get("error_code")
-            if detail:
-                lines.append("Engine diagnostic: " + display_text(detail))
-    if row["diagnostic"] and row["phase"] != "expired":
-        prefix = "Diagnostic: " if row["phase"] == "needs-attention" else "Retrying the original request. "
-        lines.append(prefix + display_text(row["diagnostic"]))
-    return "\n".join(lines)
+        parts.extend(["native search available" if profile["native_search"] else "native search unavailable",
+                      "independent Lean replay available" if profile["independent_replay"] else "Lean replay unavailable"])
+    return " · ".join(parts) + "."
+
+
+def current_details(home, row, report):
+    from omegaclaw.workbench_evidence import inspect_export
+    pointer = (report.get("export") or {}).get("export_artifact")
+    if pointer is None:
+        return {}, "Receiver supplied no proof export."
+    try:
+        if not isinstance(pointer, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", pointer):
+            raise ValueError("Invalid export reference")
+        profile = saved_profile(row)
+        directory = home / ("engine/receiver/artifacts" if profile["mode"] == "reference" else "exports")
+        raw = (directory / pointer[7:]).read_bytes()
+        if digest(raw) != pointer:
+            raise ValueError("Export content hash mismatch")
+        return inspect_export(raw, report, json.loads(row["request"])["spec"], profile), None
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+        return {}, f"Could not validate proof export: {exc}"
+
+
+def outcome(profile, details):
+    if details.get("verified"):
+        return "Lean-verified. Exact parent alignment, independent replay and gate admission recorded."
+    if profile["mode"] == "reference":
+        return "Provisional. Native search and independent Lean replay were unavailable in this profile."
+    attempt = details.get("attempt", {})
+    budget = attempt.get("budget", {})
+    if attempt.get("outcome") == "budget-exhausted":
+        return (f"Unresolved. Search exhausted {budget.get('consumed_steps', 'unknown')} of "
+                f"{budget.get('admitted_max_steps', 'unknown')} steps. Obstruction: {attempt.get('obstruction') or 'unknown'}.")
+    if details.get("target", {}).get("stopped_stage") == "replay":
+        return "Witness recorded. Awaiting accepted independent Lean replay."
+    return "Unverified. No accepted parent replay established."
+
+
+def summary(row, home, *, details=None):
+    report = json.loads(row["report"]) if row["report"] else {}
+    profile = saved_profile(row)
+    checked, diagnostic = details or (current_details(home, row, report) if report else ({}, None))
+    settled = report.get("execution_settled")
+    execution = PHASES.get(row["phase"], "Processing.") if not report else "Settlement unknown."
+    if settled is True:
+        execution = ("Settled after one scripted reference cycle." if
+                     profile["mode"] == "reference" and report.get("cycles_used") == 1 else "Settled.")
+    elif settled is False:
+        execution = "Receiver work may still be running."
+    pending = "pending-review" in (report.get("reason"), (report.get("cycle") or {}).get("cycle_disposition"))
+    review = ("The receiver reported pending review. This profile provides no review action."
+              if pending else "No researcher decision available.")
+    lines = [f"Theorem #{row['number']}", profile_text(profile, json.loads(row["request"])),
+             "Execution: " + execution, "Mathematical outcome: " + outcome(profile, checked),
+             "Review: " + review, "Available inspection: Show submitted statement · Show run evidence"]
+    if report.get("reason") and not pending:
+        lines.append("Receiver reason: " + str(report["reason"]))
+    for error in report.get("errors", []):
+        lines.append("Receiver diagnostic: " + str(error.get("summary") or error.get("error_code")))
+    for issue in (diagnostic, row["diagnostic"]):
+        if issue:
+            lines.append("Diagnostic: " + issue)
+    return display_text("\n".join(lines))
 
 
 def evidence(row):
     if row["report"] is None:
         return "The coordinator has not supplied a final report yet."
     return json.dumps(json.loads(row["report"]), ensure_ascii=True, indent=2, sort_keys=True)
+
+
+def readable_evidence(store, row):
+    from .archives import linked_records
+    report = json.loads(row["report"]) if row["report"] else {}
+    details = current_details(store.home, row, report) if report else ({}, None)
+    lines = [f"Current workbench run · task {report.get('task_id') or row['request_id']}",
+             summary(row, store.home, details=details), "Target: " + row["statement"],
+             "Statement SHA-256: " + digest(row["statement"].encode()),
+             "Proof: " + str(report.get("proof_id") or "unassigned"),
+             "Coordinator export: " + str((report.get("export") or {}).get("export_artifact") or "unavailable")]
+    attempt = details[0].get("attempt", {})
+    proof = details[0].get("verified", {})
+    lines.extend(["Search actor: " + str(attempt.get("author") or "unknown"),
+                  "Parent source: " + str(attempt.get("source") or "unavailable"),
+                  "Environment: " + str(attempt.get("environment") or "unavailable"),
+                  "Replay receipt: " + str(proof.get("receipt_artifact") or "unavailable")])
+    for operation, entry in report.get("operation_execution", {}).items():
+        ref = entry.get("operation_ref") or {}
+        lines.append(f"Receiver {operation} · {ref.get('operation_id', 'unknown')} · {entry.get('lifecycle', 'unknown')}")
+    lines.extend(linked_records(store, row))
+    return display_text("\n".join(lines))

@@ -12,7 +12,9 @@ class Sessions:
     def __init__(self, home: Path):
         self.db = sqlite3.connect(home / "workbench.sqlite3", timeout=10)
         self.db.row_factory = sqlite3.Row
+        self.home = home
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             self.db.execute("""
                 CREATE TABLE IF NOT EXISTS conversations (
                     number INTEGER PRIMARY KEY, request_id TEXT NOT NULL UNIQUE,
@@ -27,18 +29,36 @@ class Sessions:
                 WHERE acknowledged=0 AND phase NOT IN ('expired','needs-attention')
             """)
 
+            columns = {r["name"] for r in self.db.execute("PRAGMA table_info(conversations)")}
+            if "profile" not in columns:
+                self.db.execute("ALTER TABLE conversations ADD COLUMN profile TEXT")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS evidence_links (
+                number INTEGER NOT NULL, directory TEXT NOT NULL, inventory TEXT NOT NULL,
+                PRIMARY KEY(number,directory))""")
+
+    def links(self, number):
+        return self.db.execute("SELECT directory,inventory FROM evidence_links WHERE number=? ORDER BY rowid", (number,))
+
+    def link(self, number, directory, inventory):
+        self.get(number)
+        with self.db:
+            self.db.execute("INSERT INTO evidence_links VALUES (?,?,?) ON CONFLICT DO NOTHING",
+                            (number, str(directory), json.dumps(inventory)))
+
     def close(self):
         self.db.close()
 
-    def submit(self, text, *, request_id=None):
+    def submit(self, text, *, request_id=None, profile=None):
         text = statement_text(text)
         request_id = request_id or uuid.uuid4().hex
+        from .omega_channel import resolve_profile
+        profile = profile if profile is not None else resolve_profile("reference")
         deadline = time.time() + TIME_LIMIT
         with self.db:
             self.db.execute("""
-                INSERT INTO conversations(request_id,statement,request,deadline) VALUES (?,?,?,?)
+                INSERT INTO conversations(request_id,statement,request,deadline,profile) VALUES (?,?,?,?,?)
                 ON CONFLICT(request_id) DO NOTHING
-            """, (request_id, text, json.dumps(managed_request(text, deadline)), deadline))
+            """, (request_id, text, json.dumps(managed_request(text, deadline)), deadline, json.dumps(profile)))
             row = self.db.execute("SELECT * FROM conversations WHERE request_id=?", (request_id,)).fetchone()
             if row["statement"] != text:
                 raise ValueError("This submission identity already belongs to another theorem.")

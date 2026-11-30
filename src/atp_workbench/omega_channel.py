@@ -8,3 +8,16 @@ def open_host(home: Path):
     except ImportError as exc:
         raise RuntimeError("The reference engine is unavailable in this installation.") from exc
     return ReferenceTaskHost(home / "engine")
+
+
+def resolve_profile(mode):
+    from omegaclaw.workbench import ReferenceTaskHost
+    if mode != "reference":
+        raise ValueError("Unknown engine mode.")
+    return ReferenceTaskHost.profile()
+
+
+def saved_profile(row):
+    import json
+    # All releases before this column used the local scripted host exclusively.
+    return json.loads(row["profile"]) if row["profile"] else resolve_profile("reference")

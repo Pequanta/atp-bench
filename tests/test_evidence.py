@@ -1,0 +1,86 @@
+import json
+import os
+from contextlib import closing
+from pathlib import Path
+import shutil
+import sqlite3
+
+import pytest
+
+from atp_workbench.archives import link_archive
+from atp_workbench.render import evidence, outcome, readable_evidence, summary
+from atp_workbench.sessions import Sessions
+
+
+def test_settlement_unknown_unbound_verification_and_missing_link(tmp_path):
+    with closing(Sessions(tmp_path)) as store:
+        row = store.submit("True")
+        store.record(row["number"], {"execution_settled": None, "formal_verified": True}, "receipt")
+        link_archive(store, row["number"], tmp_path)
+        row = store.get()
+        assert "Execution: Settlement unknown." in summary(row, tmp_path)
+        view = readable_evidence(store, row)
+        assert "Lean-verified" not in view
+        assert "External evidence unconfirmed" in view and "proof-export.json" in view
+        assert json.loads(evidence(row)) == {"execution_settled": None, "formal_verified": True}
+
+
+def test_distinct_search_and_witness_outcomes():
+    profile = {"mode": "live"}
+    exhausted = {"attempt": {"outcome": "budget-exhausted", "budget": {"consumed_steps": 8, "admitted_max_steps": 8},
+                             "obstruction": "step-budget"}}
+    assert "8 of 8" in outcome(profile, exhausted)
+    assert "Awaiting accepted independent Lean replay" in outcome(profile, {"target": {"stopped_stage": "replay"}})
+
+
+@pytest.fixture
+def runs():
+    root = os.environ.get("ATP_BENCHMARK_RUNS")
+    if not root:
+        pytest.skip("set ATP_BENCHMARK_RUNS to the retained benchmark directory")
+    return Path(root)
+
+
+def test_saved_benchmark_has_three_independent_records(tmp_path, runs):
+    original = runs / "workbench-primitive-triple-20261201/workspace"
+    with closing(sqlite3.connect(original.joinpath("workbench.sqlite3").as_uri() + "?mode=ro", uri=True)) as src:
+        with closing(sqlite3.connect(tmp_path / "workbench.sqlite3")) as dst:
+            src.backup(dst)
+    shutil.copytree(original / "engine/receiver/artifacts", tmp_path / "engine/receiver/artifacts")
+    archive = runs / "primitive-triple-mcts-20261130"
+    with closing(Sessions(tmp_path)) as store:
+        row = store.get(1)
+        machine = evidence(row)
+        assert "External managed task" not in readable_evidence(store, row)
+        link_archive(store, 1, archive)
+        view = readable_evidence(store, row)
+        assert view.index("Current workbench") < view.index("External managed task") < view.index("Separate Lean control")
+        for phrase in ("Settled after one scripted", "Provisional.", "pending review", "no review action",
+                       "Exact alignment accepted", "144 of 144", "receiver crash before research dispatch",
+                       "Compiled and replayed against claim_", "author unknown"):
+            assert phrase in view
+        assert evidence(store.get(1)) == machine
+        second = store.submit(row["statement"] + " Different conclusion.")
+        link_archive(store, second["number"], archive)
+        assert "target differs" in readable_evidence(store, second)
+
+
+def test_verified_parent_requires_current_bound_replay(runs):
+    from omegaclaw.deployed_refinement import exported_service
+    from omegaclaw.workbench_evidence import inspect_export
+    path = runs / "dockerization-live-verified"
+    raw = (path / "proof-export.json").read_bytes()
+    final = json.loads((path / "report.json").read_bytes())["final"]
+    bundle, service = exported_service(raw)
+    proof = bundle["proof_id"]
+    claim = service.view.node(proof + "/c-1")
+    spec = json.loads(service.artifacts.get(claim.fields["theorem_spec_artifact"]))
+    env = service.view.list_nodes(proof, "FormalRun")[0].fields["environment_hash"]
+    profile = {"mode": "live", "native_search": True, "independent_replay": True, "binding": {"environment_hash": env}}
+    checked = inspect_export(raw, final, spec, profile)
+    assert "Lean-verified" in outcome(profile, checked)
+    assert checked["verified"]["receipt_artifact"]
+    with pytest.raises(ValueError, match="provider binding"):
+        inspect_export(raw, final, spec, {**profile, "binding": {"environment_hash": "wrong"}})
+    with pytest.raises(ValueError, match="theorem"):
+        inspect_export(raw, final, {**spec, "theorem": "True"}, profile)
