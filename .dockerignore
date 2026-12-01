@@ -1,4 +1,9 @@
 **
+!pyproject.toml
+!README.md
 !src/
 !src/atp_workbench/
 !src/atp_workbench/*.py
+!deploy/
+!deploy/docker/
+!deploy/docker/model.py

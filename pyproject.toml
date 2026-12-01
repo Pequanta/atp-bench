@@ -3,11 +3,12 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "atp-workbench"
+name = "atp-bench"
 version = "0.1.0.dev0"
 description = "Terminal workbench for Persistent ATP"
 readme = "README.md"
 requires-python = ">=3.11"
+dependencies = ["persistent-atp==0.1.0", "persistent-atp-client[http]>=0.3,<0.4"]
 
 [project.scripts]
 atp = "atp_workbench.cli:main"
@@ -18,5 +19,5 @@ include = ["atp_workbench*"]
 namespaces = false
 
 [tool.pytest.ini_options]
-pythonpath = ["src", "../src", "..", "../packages/persistent-atp-client/src"]
+pythonpath = ["src"]
 testpaths = ["tests"]

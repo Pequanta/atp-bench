@@ -30,7 +30,7 @@ def test_live_profile_uses_provider_evidence_and_ceiling(tmp_path, monkeypatch):
     from omegaclaw.workbench_live import check_live, live_profile, restore_live
     from types import SimpleNamespace
 
-    fixture = APP.parent / "fixtures/formal_v2/examples/01-capabilities.json"
+    fixture = APP / "tests/fixtures/formal-capabilities.json"
     caps = json.loads(fixture.read_bytes())["response"]["body"]
     deployment = caps["deployments"].pop("mcts-example")
     deployment.update(deployment_id="mcts-source-aware", available=True,
@@ -112,7 +112,7 @@ def test_positive_gate_explains_stagnation():
 @pytest.mark.parametrize(("statement", "expected"), [("For every proposition P, P implies P.", "verified"),
                                                      ("The proposition False holds.", "budget-exhausted")])
 def test_live_mcts_qualification(tmp_path, statement, expected):
-    cmd = [sys.executable, str(APP / "atp"), "--home", str(tmp_path)]
+    cmd = [sys.executable, "-m", "atp_workbench", "--home", str(tmp_path)]
     env = {**os.environ, "PERSISTENT_ATP_FORMAL_DEPLOYMENT": "mcts-source-aware",
            "PERSISTENT_ATP_FORMAL_PROFILE": "puct"}
     if expected == "budget-exhausted":

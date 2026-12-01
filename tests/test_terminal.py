@@ -75,7 +75,7 @@ def test_restart_at_lost_result_and_ack(tmp_path):
 
 def test_prompt_detaches_and_background_service_finishes(tmp_path):
     env = dict(os.environ, ATP_WORKBENCH_HOME=str(tmp_path))
-    cmd = [sys.executable, str(APP / "atp")]
+    cmd = [sys.executable, "-m", "atp_workbench"]
 
     def run(*args, text=None):
         return subprocess.run([*cmd, *args], env=env, input=text, text=True, capture_output=True,
@@ -122,7 +122,7 @@ def test_private_workspace(tmp_path):
 
 def test_concurrent_first_launches(tmp_path):
     env = dict(os.environ, ATP_WORKBENCH_HOME=str(tmp_path))
-    cmd = [sys.executable, str(APP / "atp")]
+    cmd = [sys.executable, "-m", "atp_workbench"]
     try:
         with subprocess.Popen([*cmd, "submit", "Prove A."], env=env, stdout=subprocess.PIPE) as first:
             second = subprocess.run([*cmd, "submit", "Prove B."], env=env, capture_output=True, timeout=10)
@@ -192,7 +192,7 @@ def test_draft_cancel_edit_eof_and_total_byte_limit(monkeypatch, capsys):
 
 def test_multiline_script_argument_reaches_coordinator_once(tmp_path):
     statement = "Prove the following claim.\n\nLet P be a proposition.\n\tP → P.\n"
-    cmd = [sys.executable, str(APP / "atp"), "--home", str(tmp_path)]
+    cmd = [sys.executable, "-m", "atp_workbench", "--home", str(tmp_path)]
     try:
         receipt = subprocess.check_output([*cmd, "submit", statement], text=True, timeout=15)
         assert "one cycle · zero research calls · four-minute deadline" in receipt
@@ -219,7 +219,7 @@ def test_primitive_triple_preview_then_one_real_managed_task(tmp_path):
         "a and c are coprime; b and c are coprime; a and c are odd, and b is even.\n"
         "Prove every conclusion under the original assumptions.\nDerive and verify any supporting lemmas used."
     )
-    cmd = [sys.executable, str(APP / "atp"), "--home", str(tmp_path)]
+    cmd = [sys.executable, "-m", "atp_workbench", "--home", str(tmp_path)]
     terminal = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
         terminal.stdin.write((statement + "\n:preview\n").encode())

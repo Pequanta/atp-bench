@@ -1,0 +1,16 @@
+{
+  "persistent-atp": {
+    "url": "https://github.com/iCog-Labs-Dev/persistent-atp.git",
+    "revision": "7f6447f4f675a65f0e7d2036a215a6617dfba018",
+    "base": "1d53fb25b849688d0c6a0c70bb635bbb0b39f906",
+    "source_env": "ATP_ENGINE_SOURCE",
+    "bundle_sha256": "556bb31ad680e277f64d6f9ba6c60e4e4ef796e4fac3198d5e04fd8419a5358a"
+  },
+  "formal-atp": {
+    "url": "https://github.com/iCog-Labs-Dev/Mathematics-ai-atp.git",
+    "revision": "4ab0dcf83642e2b74657faf532d2c777f9149116",
+    "base": "dc98ed22a4e1aa330c2ed28303bc75ea595a6310",
+    "source_env": "ATP_FORMAL_SOURCE",
+    "bundle_sha256": "031e163bdf153d1c6f21184a6064fd2a21918c3fba5291f64ce930e302684ee9"
+  }
+}

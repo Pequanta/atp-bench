@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Prepare an isolated tester installation and enter its terminal."""
+from contextlib import contextmanager
+import fcntl
+import getpass
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+STATE = Path(os.environ.get("ATP_BENCH_INSTALL", ROOT / ".atp-bench")).expanduser().resolve()
+PINS = json.loads((ROOT / "dependencies.json").read_text())
+PACKS = Path(os.environ.get("ATP_BENCH_PINS", ROOT / "release/pins")).resolve()
+
+
+def run(*args, cwd=None, env=None, capture=False):
+    return subprocess.run(args, cwd=cwd, env=env, check=True, text=True,
+                          stdout=subprocess.PIPE if capture else None).stdout
+
+
+@contextmanager
+def install_lock():
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (STATE / "setup.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def checkout(name, pin):
+    parent = STATE / "sources"
+    parent.mkdir(exist_ok=True)
+    target = parent / (name + "-" + pin["revision"])
+    if not target.exists():
+        with tempfile.TemporaryDirectory(dir=parent, prefix="fetch-") as stage:
+            repo = Path(stage) / "repo"
+            run("git", "init", "-q", repo)
+            source = os.environ.get(pin["source_env"], pin["url"])
+            if Path(source).expanduser().exists():
+                source = str(Path(source).expanduser().resolve())
+            run("git", "remote", "add", "origin", source, cwd=repo)
+            pack = PACKS / (name + ".bundle")
+            if pack.is_file():
+                if hashlib.sha256(pack.read_bytes()).hexdigest() != pin["bundle_sha256"]:
+                    raise ValueError(f"Release bundle digest mismatch: {pack.name}")
+                run("git", "fetch", "--no-tags", "--depth=1", "origin", pin["base"], cwd=repo)
+                run("git", "bundle", "verify", pack, cwd=repo)
+                run("git", "bundle", "unbundle", pack, cwd=repo)
+            else:
+                run("git", "fetch", "--no-tags", "--depth=1", "origin", pin["revision"], cwd=repo)
+            run("git", "checkout", "-q", "--detach", pin["revision"], cwd=repo)
+            repo.rename(target)
+    if (run("git", "rev-parse", "HEAD", cwd=target, capture=True).strip() != pin["revision"]
+            or run("git", "status", "--porcelain", cwd=target, capture=True).strip()):
+        raise ValueError(f"Changed dependency checkout: {target}. Move it aside before setup.")
+    print(f"{name} {pin['revision']}  {target}", flush=True)
+    return target
+
+
+def private_value(name, factory):
+    path = STATE / name
+    if path.exists():
+        if path.stat().st_mode & 0o077:
+            raise ValueError(f"Expected private file permissions on {path}")
+        return path.read_text().strip()
+    value = factory()
+    if not value or "\n" in value:
+        raise ValueError(f"Missing or invalid {name}")
+    with tempfile.NamedTemporaryFile(mode="w", dir=STATE, delete=False) as file:
+        file.write(value + "\n")
+    os.replace(file.name, path)
+    return value
+
+
+def intake_key():
+    if not sys.stdin.isatty():
+        raise ValueError("Set DEEPSEEK_API_KEY for live statement intake.")
+    return getpass.getpass("DeepSeek intake key (saved privately for this installation): ")
+
+
+def compose_env():
+    env = dict(os.environ)
+    for name, var in (("persistent-atp", "ATP_ENGINE_DIR"), ("formal-atp", "ATP_FORMAL_DIR")):
+        env[var] = str(STATE / "sources" / (name + "-" + PINS[name]["revision"]))
+    env["ATP_DB_PASSWORD"] = private_value("database-password", lambda: secrets.token_hex(32))
+    env["COMPOSE_PROJECT_NAME"] = "atpbench-" + hashlib.sha256(os.fsencode(STATE)).hexdigest()[:12]
+    env["COMPOSE_DISABLE_ENV_FILE"] = "1"
+    return env
+
+
+def compose(env, *args, capture=False):
+    return run("docker", "compose", "-f", ROOT / "compose.yaml", "--profile", "build", "--profile", "setup", *args, env=env, capture=capture)
+
+
+def prepare(env):
+    for name, pin in PINS.items():
+        checkout(name, pin)
+    compose(env, "build", "workbench", "api")
+    compose(env, "run", "--rm", "--no-deps", "assets")
+    compose(env, "up", "-d", "--wait", "postgres", "api")
+    compose(env, "run", "--rm", "--no-deps", "schema")
+    compose(env, "up", "-d", "--wait", "workbench")
+
+
+def main():
+    args = sys.argv[1:]
+    command = args.pop(0) if args else "open"
+    if command in {"-h", "--help", "help"}:
+        print("Usage: ./bench [open [terminal arguments...] | setup | fetch | doctor | stop]")
+        return
+    if command not in {"setup", "fetch", "open", "doctor", "stop"} or (args and command != "open"):
+        raise ValueError("Unknown command or arguments. See ./bench --help.")
+    with install_lock():
+        if command == "fetch":
+            for name, pin in PINS.items():
+                checkout(name, pin)
+            return
+        env = compose_env()
+        if not shutil.which("docker"):
+            raise ValueError("Install Docker Engine and its Compose plugin.")
+        compose(env, "version")
+        if command == "stop":
+            compose(env, "stop")
+            return
+        running = compose(env, "ps", "--status", "running", "-q", "workbench", capture=True).strip()
+        if command == "doctor" and not running:
+            raise ValueError("Workbench is stopped. Run ./bench setup.")
+        if command == "setup" or not running:
+            env["DEEPSEEK_API_KEY"] = env.get("DEEPSEEK_API_KEY") or private_value("intake-key", intake_key)
+            prepare(env)
+        compose(env, "exec", "-T", "workbench", "python", "-m", "atp_workbench.readiness")
+    if command == "open":
+        tty = [] if sys.stdin.isatty() and sys.stdout.isatty() else ["-T"]
+        compose(env, "exec", *tty, "workbench", "atp", *args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        print(f"ATP Bench setup: {exc}", file=sys.stderr)
+        sys.exit(1)
