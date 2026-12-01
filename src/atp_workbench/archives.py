@@ -180,8 +180,10 @@ def inspect_archive(directory, inventory, statement):
             lines.append("Parent type binding unconfirmed. No kernel check at the original parent type was supplied.")
         else:
             from .control_check import check_inputs, verify_record
-            _, expected = check_inputs(service.artifacts.get(source), declaration, code, name, env, lean, mathlib)
-            verify_record(json.loads(files.read("parent_check")), expected)
+            record = json.loads(files.read("parent_check"))
+            _, expected = check_inputs(service.artifacts.get(source), declaration, code, name, env, lean, mathlib,
+                                       checker_source=record["checker_source"])
+            verify_record(record, expected)
             lines.append(f"Compiled and replayed against {parent_name}.")
             lines.append(f"Original parent type checked by Lean kernel · {files.roles['parent_check']['sha256']}")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:

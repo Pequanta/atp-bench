@@ -331,16 +331,26 @@ def test_partial_report_head_checks_each_available_field(tmp_path):
 @pytest.mark.parametrize(("parent_type", "control_header", "proof", "compatible"), [
     ("∀ (α : Type u) (x : α), x = x",
      "archiveRefl.{w} : ∀ (α : Type w) (x : α), x = x", "fun _ _ => rfl", True),
+    ("∀ (α : Type _) (x : α), x = x",
+     "archiveRefl : ∀ (α : Type _) (x : α), x = x", "fun _ _ => rfl", True),
+    ("∀ (x : α), x = x",
+     "archiveRefl : ∀ {T : Sort u} (x : T), x = x", "fun _ => rfl", True),
     ("∀ (α : Type u) (β : Type v) (x : α) (y : β), x = x ∧ y = y",
      "archiveRefl.{b,a} : ∀ (α : Type a) (β : Type b) (x : α) (y : β), x = x ∧ y = y",
      "fun _ _ _ _ => ⟨rfl, rfl⟩", True),
     ("∀ (α : Type u) (x : α), x = x",
      "archiveRefl : ∀ (α : Type) (x : α), x = x", "fun _ _ => rfl", False),
+    ("∀ (α : Type _) (x : α), x = x",
+     "archiveRefl : ∀ (α : Type) (x : α), x = x", "fun _ _ => rfl", False),
 ])
 def test_kernel_checks_the_full_universe_polymorphic_parent(pinned_lean, parent_type, control_header, proof, compatible):
+    from types import SimpleNamespace
+    from omegaclaw.intake_runtime import IntakeConfig, IntakeWorkflow
     from atp_workbench.control_check import check_inputs, run_kernel_check, verify_record
 
-    parent = f"universe u v\ntheorem parent : {parent_type} := by\n  exact persistent_atp_pending_proof\n".encode()
+    intake = IntakeWorkflow(None, IntakeConfig("DeepSeek", "leanprover/lean4:v4.10.0-rc1"))
+    parent = intake._source(SimpleNamespace(lean_name="parent", lean_type=parent_type, universe_level=None))
+    assert parent.startswith(b"import Init\n\ntheorem parent : ")
     control = f"theorem {control_header} := {proof}\n".encode()
     module, expected = check_inputs(parent, {"lean_name": "parent", "lean_type": parent_type},
                                     control, "archiveRefl", "env", "lean", "mathlib")
@@ -352,3 +362,23 @@ def test_kernel_checks_the_full_universe_polymorphic_parent(pinned_lean, parent_
     else:
         with pytest.raises(ValueError, match="original parent type"):
             run_kernel_check(pinned_lean, [], module, control, "archiveRefl")
+
+
+def test_archive_checks_the_parent_module_compiled_by_the_recorded_checker(runs):
+    from atp_workbench.archive_manifest import record_bytes
+    from atp_workbench.archives import inspect_archive
+    from atp_workbench.control_check import CHECKER_HASH
+    from atp_workbench.render import digest
+
+    archive = "fe-managed-mcts-20261130"
+    directory = runs / archive
+    manifest = json.loads((MANIFESTS / (archive + ".json")).read_bytes())
+    roles = manifest["artifacts"]
+    statement = json.loads((directory / roles["task_report"]["path"]).read_bytes())["final"]["literal_target"]
+    role = roles["parent_check"]
+    record = role["record"]
+    assert "Compiled and replayed against" in "\n".join(inspect_archive(directory, manifest, statement))
+    record["checker_source"] = CHECKER_HASH
+    role["sha256"] = digest(record_bytes(record))
+    view = "\n".join(inspect_archive(directory, manifest, statement))
+    assert "kernel check differs" in view and "Compiled and replayed against" not in view

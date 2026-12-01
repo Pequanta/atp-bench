@@ -14,6 +14,14 @@ from .render import digest
 CHECKER = b"""import Lean
 open Lean Meta
 
+-- The signature ends in (h : P) -> True. Keep any parameters that Lean
+-- generalized outside that binder, then take its already elaborated domain P.
+def originalType? : Expr -> Option Expr
+  | .forallE n dom body bi =>
+    if body.isConstOf ``True then some dom
+    else (originalType? body).map fun t => .forallE n dom t bi
+  | _ => none
+
 def controlAtTarget (control : Name) (target : Expr) : MetaM Expr := do
   let proof <- mkConstWithFreshMVarLevels control
   unless <- withTransparency .all <| isDefEq (<- inferType proof) target do
@@ -30,9 +38,9 @@ def main (args : List String) : IO Unit := do
       env.getModuleIdxFor? name == env.getModuleIdx? `WorkbenchControl do
     throw <| IO.userError "unexpected declaration origin"
   let some (.thmInfo _) := env.find? name | throw <| IO.userError "control is not a theorem"
-  let some (.defnInfo parent) := env.find? target | throw <| IO.userError "missing original target"
+  let some (.thmInfo parent) := env.find? target | throw <| IO.userError "missing parent signature"
   -- Universes of the parent are rigid. Infer only the control instance.
-  let parentType := mkConst target (parent.levelParams.map Level.param)
+  let some parentType := originalType? parent.type | throw <| IO.userError "invalid parent signature"
   let (proof, _, _) <- (controlAtTarget name parentType).toIO
     { fileName := "Check.lean", fileMap := FileMap.ofString "" } { env := env }
   let decl := Declaration.thmDecl {
@@ -44,13 +52,17 @@ def main (args : List String) : IO Unit := do
   | .error _ => throw <| IO.userError "Lean kernel rejected the control at the original parent type"
   | .ok _ => IO.println "Lean kernel accepted the control at the original parent type"
 """
-# The original kernel check could only succeed for monomorphic parents. Its
-# successful receipts remain valid in previously linked archive snapshots.
-MONOMORPHIC_CHECKER_HASH = "sha256:e6982211baccbcc526aef3739fd2362fd7ff6d226579bd67ee38007669693a28"
+CHECKER_HASH = digest(CHECKER)
+# Both earlier checkers compiled the parent as a Prop-valued definition.
+# A saved receipt binds that module's bytes as well as the checker version.
+DEFINITION_CHECKERS = {
+    "sha256:e6982211baccbcc526aef3739fd2362fd7ff6d226579bd67ee38007669693a28",
+    "sha256:a0ed1ff69fd728a73891a1774e34c6fa84b6ddf57dbaa442c9f5aa8dc1b1777f",
+}
 SUCCESS = "Lean kernel accepted the control at the original parent type"
 
 
-def parent_module(source, name, lean_type):
+def parent_module(source, name, lean_type, *, checker_source=CHECKER_HASH):
     # The intake exporter emits a single, terminal, statement-only theorem.
     # Keep its imports, local definitions, notation and open namespaces intact.
     ending = f"theorem {name} : {lean_type} := by\n  exact persistent_atp_pending_proof\n".encode()
@@ -59,24 +71,28 @@ def parent_module(source, name, lean_type):
     prefix = source[:-len(ending)]
     if prefix and not prefix.endswith(b"\n"):
         raise ValueError("unsupported parent declaration boundary")
-    return prefix + f"def atpWorkbenchOriginalTarget : Prop := {lean_type}\n".encode()
+    if checker_source == CHECKER_HASH:
+        # A hypothesis keeps P in a theorem signature, including implicit term
+        # and universe parameters. The body supplies only a proof of True.
+        return prefix + f"theorem atpWorkbenchOriginalTarget (_ : {lean_type}) : _root_.True := _root_.True.intro\n".encode()
+    if checker_source in DEFINITION_CHECKERS:
+        return prefix + f"def atpWorkbenchOriginalTarget : Prop := {lean_type}\n".encode()
+    raise ValueError("unrecognized parent type checker")
 
 
-def check_inputs(parent, declaration, control, control_name, environment, lean, mathlib):
-    module = parent_module(parent, declaration["lean_name"], declaration["lean_type"])
+def check_inputs(parent, declaration, control, control_name, environment, lean, mathlib, *, checker_source=CHECKER_HASH):
+    module = parent_module(parent, declaration["lean_name"], declaration["lean_type"], checker_source=checker_source)
     return module, {
         "format": "atp-workbench-kernel-control-v1",
         "parent_source": digest(parent), "parent_declaration": declaration["lean_name"],
         "control_source": digest(control), "control_declaration": control_name,
-        "parent_module_source": digest(module), "checker_source": digest(CHECKER),
+        "parent_module_source": digest(module), "checker_source": checker_source,
         "environment_hash": environment, "lean": lean, "mathlib": mathlib,
     }
 
 
 def verify_record(record, expected):
-    if (not isinstance(record, dict)
-            or record.get("checker_source") not in (expected["checker_source"], MONOMORPHIC_CHECKER_HASH)
-            or any(record.get(k) != v for k, v in expected.items() if k != "checker_source")):
+    if not isinstance(record, dict) or any(record.get(k) != v for k, v in expected.items()):
         raise ValueError("kernel check differs from the parent, control, checker or environment")
     for module in ("WorkbenchParent", "WorkbenchControl"):
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", record.get("compiled_modules", {}).get(module, "")):
