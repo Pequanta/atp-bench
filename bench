@@ -102,9 +102,9 @@ def prepare(env):
         checkout(name, pin)
     compose(env, "build", "workbench", "api")
     compose(env, "run", "--rm", "--no-deps", "assets")
-    compose(env, "up", "-d", "--wait", "postgres", "api")
+    compose(env, "up", "--no-build", "-d", "--wait", "postgres", "api")
     compose(env, "run", "--rm", "--no-deps", "schema")
-    compose(env, "up", "-d", "--wait", "workbench")
+    compose(env, "up", "--no-build", "-d", "--wait", "workbench")
 
 
 def main():
@@ -133,7 +133,9 @@ def main():
         if command == "setup" or not running:
             env["DEEPSEEK_API_KEY"] = env.get("DEEPSEEK_API_KEY") or private_value("intake-key", intake_key)
             prepare(env)
-        compose(env, "exec", "-T", "workbench", "python", "-m", "atp_workbench.readiness")
+        read_only = args[:1] in (["status"], ["list"], ["evidence"])
+        if command != "open" or not running or not read_only:
+            compose(env, "exec", "-T", "workbench", "python", "-m", "atp_workbench.readiness")
     if command == "open":
         tty = [] if sys.stdin.isatty() and sys.stdout.isatty() else ["-T"]
         compose(env, "exec", *tty, "workbench", "atp", *args)
