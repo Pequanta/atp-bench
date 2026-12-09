@@ -8,10 +8,21 @@ version = "0.1.0.dev0"
 description = "Terminal workbench for Persistent ATP"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["persistent-atp==0.1.0", "persistent-atp-client[http]>=0.3,<0.4"]
+dependencies = [
+    "persistent-atp==0.1.0",
+    "persistent-atp-client[http]>=0.3,<0.4",
+]
 
 [project.scripts]
 atp = "atp_workbench.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv.sources]
+# Both distributions come from the engine revision pinned in dependencies.json.
+persistent-atp = { git = "ssh://git@github.com/Pequanta/persistent-atp.git", rev = "7f6447f4f675a65f0e7d2036a215a6617dfba018" }
+persistent-atp-client = { git = "ssh://git@github.com/Pequanta/persistent-atp.git", rev = "7f6447f4f675a65f0e7d2036a215a6617dfba018", subdirectory = "packages/persistent-atp-client" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

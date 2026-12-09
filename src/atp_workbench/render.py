@@ -5,6 +5,7 @@ import json
 import re
 
 from .omega_channel import saved_profile
+from .sessions import aborted_report
 
 
 PHASES = {
@@ -15,6 +16,8 @@ PHASES = {
     "reported": "Report received.", "done": "Report received.",
     "needs-attention": "Execution settlement unknown. Delivery needs attention.",
     "expired": "Deadline passed before dispatch.", "unavailable": "Readiness check failed before dispatch.",
+    "aborted": "Aborted.",
+    "stopping": "Waiting for the receiver to stop the search.", "cycle-finished": "Search finished.",
 }
 
 
@@ -46,12 +49,12 @@ def profile_text(profile, request):
     return " · ".join(parts) + "."
 
 
-def current_details(home, row, report):
+def checked_export(home, row, report):
     from omegaclaw.workbench_evidence import check_task_origin, inspect_export
-    pointer = (report.get("export") or {}).get("export_artifact")
-    if pointer is None:
-        return {}, "Receiver supplied no proof export."
+    if not report.get("export"):
+        raise ValueError("Receiver supplied no proof export.")
     try:
+        pointer = report["export"].get("export_artifact")
         if not isinstance(pointer, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", pointer):
             raise ValueError("Invalid export reference")
         check_task_origin(row["request_id"], report)
@@ -60,9 +63,17 @@ def current_details(home, row, report):
         raw = (directory / pointer[7:]).read_bytes()
         if digest(raw) != pointer:
             raise ValueError("Export content hash mismatch")
-        return inspect_export(raw, report, json.loads(row["request"])["spec"], profile), None
+        return raw, inspect_export(raw, report, json.loads(row["request"])["spec"], profile)
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
-        return {}, f"Could not validate proof export: {exc}"
+        raise ValueError(f"Could not validate proof export: {exc}") from exc
+
+
+def current_details(home, row, report):
+    try:
+        _, details = checked_export(home, row, report)
+        return details, None
+    except ValueError as exc:
+        return {}, str(exc)
 
 
 def outcome(profile, details):
@@ -106,15 +117,29 @@ def summary(row, home, *, details=None):
                      profile["mode"] == "reference" and report.get("cycles_used") == 1 else "Settled.")
     elif settled is False:
         execution = "Receiver work may still be running."
+    if row["abort_requested"]:
+        if not report and row["phase"] == "aborted":
+            execution = "Aborted before dispatch."
+        elif row["phase"] == "aborted" or aborted_report(report):
+            execution = "Aborted. Proof search stopped."
+        elif row["phase"] == "stopping":
+            execution = "Abort requested. Waiting for the receiver to stop the search."
+        elif row["phase"] == "cycle-finished":
+            execution = "The search finished before cancellation took effect."
+        elif settled:
+            execution += " The search finished before cancellation took effect."
+        else:
+            execution = "Abort requested. " + execution
     pending = "pending-review" in (report.get("reason"), (report.get("cycle") or {}).get("cycle_disposition"))
     review = ("The receiver reported pending review. This profile provides no review action."
               if pending else "No researcher decision available.")
     math = outcome(profile, checked) if report else "Awaiting a receiver report."
-    if row["phase"] in {"unavailable", "expired"}:
+    if row["phase"] in {"unavailable", "expired"} or (row["phase"] == "aborted" and not report):
         math = "No proof work was admitted."
     lines = [f"Theorem #{row['number']}", profile_text(profile, json.loads(row["request"])),
              "Execution: " + execution, "Mathematical outcome: " + math,
-             "Review: " + review, "Available inspection: Show submitted statement · Show run evidence"]
+             "Review: " + review, "Available inspection: Show submitted statement · Show run evidence · "
+             "Show lean · Show replay · Show certificate · Show trace"]
     if report.get("reason") and not pending:
         lines.append("Receiver reason: " + str(report["reason"]))
     for error in report.get("errors", []):

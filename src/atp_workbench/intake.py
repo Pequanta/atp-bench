@@ -1,7 +1,7 @@
 """Literal input for a bounded managed proof task."""
 
 MAX_STATEMENT_BYTES = 8192
-TIME_LIMIT = 240
+TIME_LIMIT = 2000
 
 
 def statement_text(text):

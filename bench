@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Prepare an isolated tester installation and enter its terminal."""
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 import fcntl
 import getpass
 import hashlib
@@ -19,9 +19,9 @@ PINS = json.loads((ROOT / "dependencies.json").read_text())
 PACKS = Path(os.environ.get("ATP_BENCH_PINS", ROOT / "release/pins")).resolve()
 
 
-def run(*args, cwd=None, env=None, capture=False):
+def run(*args, cwd=None, env=None, capture=False, stdin=None):
     return subprocess.run(args, cwd=cwd, env=env, check=True, text=True,
-                          stdout=subprocess.PIPE if capture else None).stdout
+                          stdin=stdin, stdout=subprocess.PIPE if capture else sys.stdout).stdout
 
 
 @contextmanager
@@ -93,8 +93,9 @@ def compose_env():
     return env
 
 
-def compose(env, *args, capture=False):
-    return run("docker", "compose", "-f", ROOT / "compose.yaml", "--profile", "build", "--profile", "setup", *args, env=env, capture=capture)
+def compose(env, *args, capture=False, stdin=subprocess.DEVNULL):
+    return run("docker", "compose", "-f", ROOT / "compose.yaml", "--profile", "build", "--profile", "setup",
+               *args, env=env, capture=capture, stdin=stdin)
 
 
 def prepare(env):
@@ -115,7 +116,8 @@ def main():
         return
     if command not in {"setup", "fetch", "open", "doctor", "stop"} or (args and command != "open"):
         raise ValueError("Unknown command or arguments. See ./bench --help.")
-    with install_lock():
+    # Keep setup and readiness messages out of redirected terminal output.
+    with install_lock(), redirect_stdout(sys.stderr if command == "open" else sys.stdout):
         if command == "fetch":
             for name, pin in PINS.items():
                 checkout(name, pin)
@@ -123,7 +125,7 @@ def main():
         env = compose_env()
         if not shutil.which("docker"):
             raise ValueError("Install Docker Engine and its Compose plugin.")
-        compose(env, "version")
+        compose(env, "version", capture=True)
         if command == "stop":
             compose(env, "stop")
             return
@@ -133,12 +135,15 @@ def main():
         if command == "setup" or not running:
             env["DEEPSEEK_API_KEY"] = env.get("DEEPSEEK_API_KEY") or private_value("intake-key", intake_key)
             prepare(env)
-        read_only = args[:1] in (["status"], ["list"], ["evidence"])
-        if command != "open" or not running or not read_only:
+        needs_readiness = args[:1] not in (["status"], ["list"], ["evidence"], ["show"], ["wait"], ["abort"])
+        if command != "open" or not running or needs_readiness:
             compose(env, "exec", "-T", "workbench", "python", "-m", "atp_workbench.readiness")
     if command == "open":
         tty = [] if sys.stdin.isatty() and sys.stdout.isatty() else ["-T"]
-        compose(env, "exec", *tty, "workbench", "atp", *args)
+        try:
+            compose(env, "exec", *tty, "workbench", "atp", *args, stdin=sys.stdin)
+        except subprocess.CalledProcessError as exc:
+            sys.exit(exc.returncode)
 
 
 if __name__ == "__main__":

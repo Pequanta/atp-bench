@@ -19,6 +19,12 @@ services:
       context: ${ATP_ENGINE_DIR}
       dockerfile: deploy/native.Dockerfile
       target: mork
+  frozen-native:
+    profiles: [build]
+    build:
+      context: ${ATP_ENGINE_DIR}
+      dockerfile: deploy/native.Dockerfile
+      target: lean-dependencies
   formal-build:
     profiles: [build]
     build:
@@ -33,19 +39,23 @@ services:
       dockerfile: deploy/docker/formal.Dockerfile
       additional_contexts:
         formal: service:formal-build
+        frozen_native: service:frozen-native
+        engine_deploy: ${ATP_ENGINE_DIR}/deploy
+        provider_docker: ${ATP_FORMAL_DIR}/docker
     environment:
       MATHS_AI_ACCEPTED_GNN: "0"
+      MATHS_AI_FROZEN_CONFIG: /opt/atp/config/frozen-service.json
       MATHS_AI_MCTS_RELEASE_ROOT: /models/release
-      MATHS_AI_FORMAL_DEPLOYMENTS: /formal-config/formal_deployments.json
+      MATHS_AI_FORMAL_DEPLOYMENTS: /opt/atp/config/formal-deployments.json
       MATHS_AI_FORMAL_STATE_DIR: /state/formal
       MATHS_AI_FORMAL_HEALTH_DEPLOYMENT: mcts-source-aware
       MATHS_AI_FORMAL_HEALTH_PROFILE: puct
       MATHS_AI_DEVICE: cpu
     volumes:
       - models:/models:ro
+      - frozen-models:/assets:ro
       - formal-state:/state
       - model-cache:/data
-      - ${ATP_FORMAL_DIR}/docker/formal-mcts:/formal-config:ro
     healthcheck:
       test: [CMD, python, -m, maths_ai.healthcheck]
       interval: 15s
@@ -61,6 +71,7 @@ services:
       - HF_TOKEN
     volumes:
       - models:/models
+      - frozen-models:/assets
       - model-cache:/data
 
   postgres:
@@ -95,8 +106,10 @@ services:
       <<: *db
       ATP_WORKBENCH_MODE: live
       PERSISTENT_ATP_FORMAL_URL: http://api:8000
-      PERSISTENT_ATP_FORMAL_DEPLOYMENT: mcts-source-aware
-      PERSISTENT_ATP_FORMAL_PROFILE: puct
+      # PERSISTENT_ATP_FORMAL_DEPLOYMENT: mcts-source-aware
+      # PERSISTENT_ATP_FORMAL_PROFILE: puct
+      PERSISTENT_ATP_FORMAL_DEPLOYMENT: accepted-gnn-frozen
+      PERSISTENT_ATP_FORMAL_PROFILE: frozen-best-first
       PERSISTENT_ATP_INTAKE_PROVIDER: DeepSeek
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
@@ -104,6 +117,11 @@ services:
       PERSISTENT_ATP_INTAKE_IMPORTS: Init,Mathlib
       PERSISTENT_ATP_INTAKE_TOOLCHAIN: leanprover/lean4:v4.10.0-rc1
       PERSISTENT_ATP_INTAKE_LEMMA_REUSE: disabled
+
+      PERSISTENT_ATP_FORMAL_MAX_STEPS: "2000"
+      PERSISTENT_ATP_FORMAL_WALL_CLOCK_MS: "600000"
+      PERSISTENT_ATP_FORMAL_REPLAY_STEPS: "1000"
+      PERSISTENT_ATP_FORMAL_REPLAY_WALL_CLOCK_MS: "60000"
     volumes:
       - workspace:/var/lib/atp-bench
     depends_on:
@@ -114,6 +132,7 @@ services:
 
 volumes:
   models:
+  frozen-models:
   formal-state:
   model-cache:
   database:

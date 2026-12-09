@@ -2,21 +2,25 @@
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
 
 from .intake import TIME_LIMIT, managed_request, statement_text
 from .archives import link_archive
+from .events import ProofEvents
 from .omega_channel import resolve_profile, saved_profile
+from .proof_views import PARTS, proof_view
 from .protocol import notify
 from .render import PHASES, display_text, evidence, profile_text, readable_evidence, summary
 from .runtime import ensure_service, stop_service, workspace
 from .service import serve
-from .sessions import Sessions
+from .sessions import Sessions, aborted_report
 
-HELP = ("Paste a theorem or type draft. Finish on a separate line with :preview or :cancel. Use status, wait, evidence, list, open NUMBER, or exit.\n"
-        "Use show submitted statement or show run evidence to inspect a saved task.")
+HELP = ("Paste a theorem or type draft. Finish on a separate line with :preview or :cancel. Use status, wait [NUMBER], abort [NUMBER], evidence, list, open NUMBER, or exit.\n"
+        "Use show submitted statement, show run evidence, show lean, show replay, show certificate, or show trace.")
+SHOW_COMMANDS = {f"show {part}": part for part in PARTS}
 
 
 def submit(store, home, statement, profile=None):
@@ -77,18 +81,46 @@ def draft(first_line=None, *, mode="reference"):
 
 
 def wait(store, row, timeout):
-    terminal = {"expired", "needs-attention", "unavailable"}
-    if row["report"] is None and row["phase"] not in terminal:
+    terminal = {"expired", "needs-attention", "unavailable", "aborted"}
+    events = ProofEvents(store.home, row)
+    if row["phase"] == "stopping" or (row["report"] is None and row["phase"] not in terminal):
         ensure_service(store.home)
     end = time.monotonic() + timeout
-    while row["report"] is None and row["phase"] not in terminal:
+    print(f"Proof events for theorem #{row['number']}", flush=True)
+    while True:
+        for event in events.read(row):
+            print(event, flush=True)
+        if (row["report"] is not None and row["phase"] != "stopping") or row["phase"] in terminal:
+            print(summary(row, store.home))
+            return 0 if row["report"] is not None else 1
         if time.monotonic() >= end:
             print(summary(row, store.home))
+            print("Observation timeout reached. Detached from wait.")
             return 2
         time.sleep(0.1)
         row = store.get(row["number"])
-    print(summary(row, store.home))
-    return 0 if row["report"] is not None else 1
+
+
+def abort(store, number):
+    row = store.request_abort(number)
+    report = json.loads(row["report"]) if row["report"] else {}
+    if row["phase"] == "aborted" or aborted_report(report):
+        message = "Aborted." if report else "Aborted before dispatch."
+    elif row["phase"] == "stopping" or (row["abort_requested"] and not report):
+        ensure_service(store.home)
+        notify(store.home)
+        message = f"Abort requested. Use wait {row['number']} to follow settlement."
+    elif report:
+        if row["phase"] == "cycle-finished" or report.get("execution_settled"):
+            message = "Already finished."
+        else:
+            print(f"Theorem #{row['number']} · Final report received. The receiver has no active cycle to cancel. "
+                  "Execution settlement unknown.", file=sys.stderr)
+            return 1
+    else:
+        message = PHASES[row["phase"]]
+    print(f"Theorem #{row['number']} · {message}", flush=True)
+    return 0
 
 
 def interact(store, home, mode="reference"):
@@ -120,12 +152,24 @@ def interact(store, home, mode="reference"):
                 selected = store.get(int(command[5:].strip()))
                 number = selected["number"]
                 print(summary(selected, home))
-            elif command in {"status", "what happened?", "wait", "evidence", "show evidence", "show run evidence", "show submitted statement"}:
+            elif match := re.fullmatch(r"(abort|wait)(?:\s+(\d+))?", command):
+                target = int(match[2]) if match[2] else number
+                if match[1] == "abort":
+                    abort(store, target)
+                else:
+                    selected = store.get(target)
+                    if selected is None:
+                        raise ValueError("No saved theorems.")
+                    try:
+                        wait(store, selected, TIME_LIMIT + 30)
+                    except KeyboardInterrupt:
+                        print("\nDetached from wait.")
+            elif command in SHOW_COMMANDS or command in {"status", "what happened?", "evidence", "show evidence", "show run evidence", "show submitted statement"}:
                 selected = store.get(number)
                 if selected is None:
                     print("No saved theorems.")
-                elif command == "wait":
-                    wait(store, selected, TIME_LIMIT + 30)
+                elif command in SHOW_COMMANDS:
+                    print(display_text(proof_view(home, selected, SHOW_COMMANDS[command])).rstrip("\n"))
                 elif "evidence" in command:
                     print(readable_evidence(store, selected))
                 elif command == "show submitted statement":
@@ -150,8 +194,12 @@ def main(argv=None):
                         help="engine for new submissions (default: ATP_WORKBENCH_MODE or reference)")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("submit", help="save a theorem and dispatch in the background").add_argument("statement")
-    for name in ("status", "evidence", "wait"):
-        command = sub.add_parser(name)
+    show = sub.add_parser("show", help="inspect the saved Lean source, replay receipt, certificate, or tactic trace")
+    show.add_argument("part", choices=PARTS)
+    show.add_argument("number", type=int, nargs="?", help="defaults to the latest theorem")
+    for name, help_text in (("status", "show current status"), ("evidence", "print the final report"),
+                            ("wait", "follow proof events through the final report"), ("abort", "stop a proof search")):
+        command = sub.add_parser(name, help=help_text)
         command.add_argument("number", type=int, nargs="?", help="defaults to the latest theorem")
         if name == "wait":
             command.add_argument("--timeout", type=int, default=TIME_LIMIT + 30,
@@ -186,6 +234,14 @@ def main(argv=None):
                 print(readable_evidence(store, store.get(args.number)))
             elif args.command == "list":
                 history(store)
+            elif args.command == "abort":
+                return abort(store, args.number)
+            elif args.command == "show":
+                row = store.get(args.number)
+                if row is None:
+                    raise ValueError("No saved theorems.")
+                text = proof_view(home, row, args.part)
+                sys.stdout.write(display_text(text) if sys.stdout.isatty() else text)
             else:
                 row = store.get(args.number)
                 if row is None:

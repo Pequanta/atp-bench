@@ -12,27 +12,31 @@ Clone the application or extract the tester archive. From its root run:
 ./atp
 ```
 
-The first launch asks for the intake key privately if it is absent from the environment. To supply it through your environment use `DEEPSEEK_API_KEY`. Set `HF_TOKEN` if the model hub requires it. The launcher fetches both source revisions, builds their locked dependencies and native runtimes, provisions the pinned MCTS model, initializes PostgreSQL and checks the provider binding, projection and artifact store before opening the terminal. The deployment uses `mcts-source-aware / puct`. No service port is published. Readiness checks credentials are configured; the first actual intake request establishes whether the provider accepts them.
+The first launch asks for the intake key privately if it is absent from the environment. To supply it through your environment use `DEEPSEEK_API_KEY`. Set `HF_TOKEN` if the model hub requires it. The launcher fetches both source revisions, builds their locked dependencies and native runtimes, provisions the pinned MCTS and frozen GNN models, initializes PostgreSQL and checks the provider binding, projection and artifact store before opening the terminal. The workbench submits proofs to `accepted-gnn-frozen` with the `frozen-best-first` profile. No service port is published. Readiness checks credentials are configured; the first actual intake request establishes whether the provider accepts them.
 
 Use `./bench fetch` to download source only, `./bench setup` to install or rebuild, `./bench doctor` to check a running installation and `./bench stop` to stop it while retaining its volumes. Return with `./atp`. For scripts use `./atp submit "For every proposition P, P implies P."`, then `./atp wait 1` and `./atp evidence 1`. The first build compiles Lean, Mathlib and MORK and can take substantial time.
 
+The formal API also serves `mcts-source-aware` with the `puct` profile. On an existing installation, run `./bench setup` to rebuild the API and provision the pinned `iCogLabs-Dev/Mathlib-Sexpr-GNN` bundle in its own Docker volume. Both workers load on CPU. To see which deployments are ready, run the following from the repository root after setup.
+
+```sh
+docker exec "$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$PWD" --filter label=com.docker.compose.service=api)" \
+  python -c 'import json, urllib.request; d = json.load(urllib.request.urlopen("http://localhost:8000/formal-capabilities"))["deployments"]; print({k: v["available"] for k, v in d.items()})'
+```
+
 ### Dependency distribution
 
-This preview uses two commits ahead of the team branches. Both the repository and the tester archive include two small Git bundles in `release/pins/` containing the unpublished dependency changes. The installer fetches each publicized base revision from its own upstream, verifies the bundle prerequisites, and checks out the exact target commit. The application repository contains the interface and setup code. A clean application clone includes these release inputs. If a mirror serves the target commits directly, set `ATP_BENCH_PINS` to an empty directory to fetch the pinned commits without the bundles. For a private mirror set `ATP_ENGINE_SOURCE` and `ATP_FORMAL_SOURCE` to Git URLs or local repository paths. Use `ATP_BENCH_PINS` to select a different bundle directory.
+Both the repository and the tester archive include two small Git bundles in `release/pins/` containing the changes between each upstream base and the pinned release. The installer fetches each base revision from its upstream, verifies the bundle prerequisites, and checks out the exact target commit. The application repository contains the interface and setup code. A clean application clone includes these release inputs. If a mirror serves the target commits directly, set `ATP_BENCH_PINS` to an empty directory to fetch the pinned commits without the bundles. For a private mirror set `ATP_ENGINE_SOURCE` and `ATP_FORMAL_SOURCE` to Git URLs or local repository paths. Use `ATP_BENCH_PINS` to select a different bundle directory.
 
 Setup writes its fetched checkouts and private configuration beneath `.atp-bench/` by default. Move this state with `ATP_BENCH_INSTALL` **before** first use. The install path identifies the Docker project; use the same path to return to its model cache, database and workspace. Supply a rotated intake key through the environment and run `./bench setup` to recreate the service configuration.
 
 ## Development
 
-For a scripted smoke test on Python 3.11+ run the following from this repository. With the default install path:
+For the scripted reference mode, use uv with Python 3.11+ and GitHub SSH access to `Pequanta/persistent-atp`. From a fresh clone, uv fetches the engine and its HTTP client from the same pinned Git commit.
 
 ```sh
-./bench fetch
-python3 -m venv .venv
-engine=$(find "$PWD/.atp-bench/sources" -maxdepth 1 -type d -name 'persistent-atp-*' -print -quit)
-.venv/bin/python -m pip install "$engine/packages/persistent-atp-client" "$engine" -e . pytest
-.venv/bin/atp --mode reference
-.venv/bin/python -m pytest tests
+uv sync
+uv run atp --mode reference
+uv run pytest tests
 ```
 
 ## Submit and inspect
@@ -57,7 +61,31 @@ Saved as theorem #1. Scripted reference · one cycle · zero research calls · f
 
 Use `list` and `open 1` to select a task. `status` shows execution, mathematical outcome and review. `show submitted statement` and `show run evidence` inspect the selected task. A pending review is visible in the terminal. The receiver currently provides no version-bound answer-and-resume action for this workflow.
 
-`atp evidence 1` prints the receiver's original final report as JSON. `atp wait 1` returns 0 when it receives a final report, including an unresolved result, 2 when its observation timeout expires, and 1 on a terminal failure without a report. Status, history and evidence inspection read saved state. Use `wait` or `serve` to resume a stopped worker with outstanding work.
+`./atp wait 1` prints every recorded receiver event and proof journal revision for theorem #1, including events recorded before you attached. It then follows new events and prints the final summary. Receiver sequence numbers are shared across the workspace, so gaps are normal. Each journal revision shows the actor and the changes it committed. The provider can run between events without publishing individual tactic attempts.
+
+To stop a search while watching it, run `./atp abort 1` in a second terminal. Queued work stops immediately. For an active live search, the worker requests cancellation and `wait` follows it through cleanup. A search that finishes before the request takes effect keeps its result. In the interactive prompt, `wait` and `abort` use the selected theorem. From the shell, omitting the number selects the latest theorem.
+
+Press Ctrl-C or use `./atp wait 1 --timeout 60` to detach while the worker continues. You can run `wait` again to see the recorded history. Its exit status is 0 for a final report (including a cancelled or unresolved result), 2 for an observation timeout, and 1 for a terminal state without a report (including an abort before dispatch). Use `./atp evidence 1` for the original final report as JSON.
+
+### Inspect the Lean source and replay
+
+Use the theorem number printed by `submit`. Omit it to inspect the latest theorem.
+
+```sh
+./atp show lean 1
+./atp show replay 1
+./atp show certificate 1
+./atp show trace 1
+```
+
+`lean` displays the Lean source generated at intake, including any proof placeholder.
+`replay` displays the receipt with its recorded status and verification cost.
+`certificate` prints the full proof certificate. Both JSON views use indentation.
+`trace` displays the certificate's goals and tactics, indenting each branch beneath its parent goal.
+Use `./atp show lean 1 > problem.lean` or `./atp show replay 1 > replay.json` to save a view.
+
+Inside the terminal, enter `open 1` and then `show lean`, `show replay`, `show certificate`, or `show trace`.
+These commands read the selected theorem's retained export. A run can have a Lean declaration before it has a certificate or replay receipt. If the requested part is unavailable, the shell command reports the reason on stderr and exits with status 1.
 
 ## Link a managed-run archive
 

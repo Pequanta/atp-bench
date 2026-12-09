@@ -195,7 +195,7 @@ def test_multiline_script_argument_reaches_coordinator_once(tmp_path):
     cmd = [sys.executable, "-m", "atp_workbench", "--home", str(tmp_path)]
     try:
         receipt = subprocess.check_output([*cmd, "submit", statement], text=True, timeout=15)
-        assert "one cycle · zero research calls · four-minute deadline" in receipt
+        assert "one cycle · zero research calls" in receipt
         settled = subprocess.check_output([*cmd, "wait", "--timeout", "15"], text=True, timeout=20)
         assert "Settled after one scripted reference cycle" in settled
         machine = json.loads(subprocess.check_output([*cmd, "evidence"], text=True))
@@ -205,6 +205,7 @@ def test_multiline_script_argument_reaches_coordinator_once(tmp_path):
         assert task["request"]["spec"]["theorem"] == statement
         with closing(Sessions(tmp_path)) as store:
             assert store.get()["deadline"] == task["request"]["expires_at"]
+            assert task["request"]["timeout_seconds"] == managed_request(statement, None)["timeout_seconds"]
     finally:
         subprocess.run([*cmd, "shutdown"], check=True, timeout=15, capture_output=True)
 

@@ -7,7 +7,7 @@ import signal
 import sys
 import time
 
-from .omega_channel import open_host, saved_profile
+from .omega_channel import abort_search, cancel_cycle, open_host, saved_profile
 from .protocol import open_wakeup
 from .runtime import claim_service, workspace
 from .sessions import Sessions
@@ -15,6 +15,24 @@ from .sessions import Sessions
 
 def process(store, host, row):
     number = row["number"]
+    if row["phase"] == "stopping":
+        # A deadline can produce a final report while its admitted cycle is
+        # still running. Observe the original cycle without rewriting that report.
+        report = json.loads(row["report"])
+        snapshot = cancel_cycle(host, row["request_id"], report["proof_id"],
+                                report["operation_execution"]["cycle-1"]["operation_ref"])
+        if not row["acknowledged"]:
+            host.retain_export(report)
+            host.acknowledge(row["request_id"], row["receipt"])
+            store.acknowledged(number)
+        if snapshot.lifecycle in {"succeeded", "failed", "cancelled"}:
+            if (snapshot.result or {}).get("execution_settled") is True:
+                store.advance(number, "aborted" if snapshot.lifecycle == "cancelled" else "cycle-finished")
+            else:
+                store.advance(number, "needs-attention", diagnostic="The receiver could not confirm search settlement.")
+        else:
+            store.advance(number, "stopping", delay=.2)
+        return
     if row["receipt"] is not None:
         host.retain_export(json.loads(row["report"]))
         host.acknowledge(row["request_id"], row["receipt"])
@@ -23,7 +41,11 @@ def process(store, host, row):
     if row["phase"] == "queued":
         # Mark ambiguous delivery before touching the engine. Recovery always
         # reuses the original identity, literal request and absolute deadline.
-        store.advance(number, "dispatching")
+        if not store.claim_dispatch(number):
+            return
+    if store.get(number)["abort_requested"] and abort_search(host, row["request_id"]):
+        store.advance(number, "aborted")
+        return
     result = host.step(row["request_id"], json.loads(row["request"]))
     if "receipt" in result:
         # A missing export must never hide the coordinator's immutable final report.

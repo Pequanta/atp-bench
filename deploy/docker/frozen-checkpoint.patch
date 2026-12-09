@@ -1,0 +1,48 @@
+--- a/maths_ai/formal/frozen_runtime.py
++++ b/maths_ai/formal/frozen_runtime.py
+@@ -20,6 +20,7 @@
+ from maths_ai.gnn_inference.atp_lean_gnn.retrieval_artifacts import environment_components, without_repl, file_hash
+ from maths_ai.hybrid_reasoner.tactic_budget import TacticAllowance, TacticBudgetExhausted
+ from .admission import AdmissionRejected, target_unit_signature
++from .model_identity import require_checkpoint
+ from .source_elaboration import _local_record
+ from .source_units import source_units
+
+@@ -96,12 +97,25 @@
+         self._environment = self.environment()
+         self.policy = LiveJointPolicy.from_bundle(self.paths["bundle"], device=self.device)
+         async with self.session() as session:
++            session.startup_timeout = self.service_config.limits.runtime_start_timeout_s
+             root = await session.start_declaration("theorem FrozenRuntimePreflight (P : Prop) (h : P) : P")
+             if not (await session.step(root, "exact h")).closed:
+                 raise RuntimeError("frozen native preflight did not close")
+         return {"formal_environment": self._environment, "backend": "accepted-gnn", "profile": PROFILE,
++                "checkpoint_sha256": self.checkpoint_sha256,
+                 "bundle_sha256": file_hash(self.paths["bundle"] / "bundle.json"), "device": self.device,
+                 "baseline": "1315dca67529590e8729b65e27308490951afae9"}
++
++    @property
++    def checkpoint_sha256(self):
++        # The loader verifies every declared file before constructing the in-memory policy.
++        return self.policy.system.artifact.manifest["files"]["policy/model.safetensors"]
++
++    def validate_model(self, payload):
++        try:
++            require_checkpoint(payload["expected_checkpoint_sha256"], self.checkpoint_sha256)
++        except ValueError as exc:
++            raise AdmissionRejected("environment:model-mismatch", str(exc)) from exc
+
+     def status(self):
+         return {"workers": int(self.policy is not None), "usable_workers": int(self.policy is not None)}
+--- a/maths_ai/formal/frozen_backend.py
++++ b/maths_ai/formal/frozen_backend.py
+@@ -24,7 +24,8 @@
+             view = await self._run("prove", {"manifest": task.manifest, "settings": dict(profile.backend_settings),
+                                            "max_steps": max_steps}, timeout_s)
+         except AdmissionRejected as exc:
+-            return AttemptOutcome("invalid-input", steps_used=0, error=str(exc))
++            reason = "environment-mismatch" if exc.category.startswith("environment:") else "invalid-input"
++            return AttemptOutcome(reason, steps_used=0, error=str(exc))
+         return AttemptOutcome(**{key: value for key, value in view.items() if key in AttemptOutcome.__dataclass_fields__})
+
+     async def verify(self, certificate, *, statement, max_steps, timeout_s):

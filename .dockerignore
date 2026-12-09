@@ -7,3 +7,4 @@
 !deploy/
 !deploy/docker/
 !deploy/docker/model.py
+!deploy/docker/frozen-checkpoint.patch

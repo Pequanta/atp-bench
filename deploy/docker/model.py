@@ -1,7 +1,9 @@
-"""Install the provider's pinned release in its private Docker volume."""
+"""Install both pinned proof-search models in their Docker volumes."""
 import asyncio
 import hashlib
 from pathlib import Path
+import subprocess
+import sys
 
 from maths_ai.gnn_inference.atp_lean_gnn.hub_deployment import fetch_release
 
@@ -9,7 +11,7 @@ ROOT = Path("/models/release")
 DIGEST = "bafeb8c930ac1d6837e12afc5dc3f06ccfc589bc3efaa9c7605028cdc04e1223"
 
 
-def main():
+def install_mcts():
     if ROOT.exists():
         if hashlib.sha256((ROOT / "release.json").read_bytes()).hexdigest() != DIGEST:
             raise ValueError("Installed model release differs from the tester pin")
@@ -24,4 +26,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    install_mcts()
+    subprocess.run([sys.executable, "/opt/atp/config/provider-runtime.py", "assets"], check=True)
